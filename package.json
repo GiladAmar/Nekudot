@@ -24,7 +24,10 @@
     "build-dev": "NODE_ENV=development parcel build content.js content_page.js content_undo.js background.js paste.html --dist-dir dist && npm run copy",
     "bench": "node scripts/benchmark_backends.mjs",
     "fixtures": "node scripts/fetch_fixture.mjs",
-    "test:e2e": "node --test \"e2e/**/*.test.mjs\""
+    "test:e2e": "node --test \"e2e/**/*.test.mjs\"",
+    "firefox": "make firefox",
+    "lint:firefox": "web-ext lint --source-dir dist-firefox",
+    "run:firefox": "web-ext run --source-dir dist-firefox"
   },
   "devDependencies": {
     "buffer": "^6.0.3",
@@ -32,7 +35,8 @@
     "jsdom": "^29.1.1",
     "parcel": "^2.16.4",
     "process": "^0.11.10",
-    "puppeteer": "^25.9.0"
+    "puppeteer": "^25.9.0",
+    "web-ext": "^10.6.0"
   },
   "author": "Gilad Amar",
   "license": "MIT",
