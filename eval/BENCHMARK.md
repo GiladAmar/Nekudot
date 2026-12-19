@@ -1,5 +1,10 @@
 # Benchmark against the Nakdimon held-out test set
 
+> **Note (v2.1).** "Extension" in this file is the v2.0.1 model (WOR 87.12).
+> The extension now ships Nakdimon v1 int8 on onnxruntime-web, which scores
+> **WOR 89.59 / VOC 91.54 / WOR_oov 63.42** on `tests/new`
+> (`Shipped_v2.1` in `benchmark_results.json`). See `RUNTIME.md` and `README.md`.
+
 The 100-sentence set in `testset.json` is a set of targeted probes. This is the
 large, independent measurement: the **held-out modern test set (`tests/new`)**
 published by the Nakdimon project (Gershuni & Pinter, *Restoring Hebrew
@@ -83,7 +88,7 @@ git clone --depth 1 https://github.com/elazarg/nakdimon.git
 git clone --depth 1 https://github.com/elazarg/hebrew_diacritized.git
 # 1. diacritize the stripped gold with the extension pipeline (~90 s, wasm CPU)
 node scripts/run_benchmark.mjs nakdimon/tests/new            # writes tests/new/Extension
-#    add `--model <dir>` to score another model, e.g. the quantized dist/model
+#    add `--model <file.onnx>` to score another model, e.g. an fp32 or int8 variant
 # 2. score every system folder; --golden checks the port against published numbers
 node scripts/benchmark_metrics.mjs nakdimon/tests/new hebrew_diacritized/modern \
      --golden nakdimon/spec/golden/metrics_v2.json

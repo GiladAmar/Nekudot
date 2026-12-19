@@ -140,18 +140,26 @@ service worker alive. It follows from Chrome's service-worker lifetime rules.
 
 ## 6. Reproduce
 
+Full instructions, including downloading every asset, are in `eval/README.md`. In short:
+
 ```
-python -I scripts/tfjs_to_onnx.py NakdimonV1.onnx model/nekudot.onnx --int8   # byte-identical to the committed model
+scripts/dev/fetch_research_assets.sh                               # datasets + models -> .research/
+python -I scripts/tfjs_to_onnx.py .research/nakdimon/spec/fixtures/NakdimonV1.onnx model/nekudot.onnx --int8   # byte-identical to the committed model
 npm test                                                           # 101 unit tests on the shipped model, same runtime
 npm run build && CI=1 npm run test:e2e                             # real Chrome, offscreen, threads asserted
 node scripts/run_benchmark.mjs <tests/new> Name && node scripts/benchmark_metrics.mjs <tests/new> <vocab> Name
 node scripts/speed/extension_bench.mjs dist scripts/speed/sample.json   # real-extension latency
 ```
 
-## 7. Further options, not done
+## 7. Decision and further options, not done
+
+Shipped: Nakdimon v1 int8. It is more accurate and much faster than v2.0.1 at
+no extra cost. DictaBERT, the accuracy ceiling, was deliberately left out of
+this release because of its speed, download size and memory use.
 
 1. **Smaller ORT binary.** A custom minimal ORT-web build with only the ~12 ops
    used would shrink the 14.8 MB WASM to a few MB. It needs an emsdk build of ORT.
 2. **Distil** the BiLSTM from DictaBERT labels. This is the only route to Dicta-level
    accuracy at BiLSTM speed.
-3. **DictaBERT opt-in "accurate mode"** for short selections only, downloaded on demand.
+3. **DictaBERT opt-in "accurate mode"**, downloaded on demand. Either refine
+   v1's instant result paragraph by paragraph, or apply it to selections only.

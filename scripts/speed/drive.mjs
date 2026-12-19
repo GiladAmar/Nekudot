@@ -3,16 +3,16 @@
  * cross-origin isolated (COOP/COEP) so WASM threads are available.
  * Measures load, first inference, warm p50/p95, CPU-seconds (all browser processes,
  * via CDP SystemInfo) and the renderer's peak RSS (/proc VmHWM).
- * Build first: node scripts/speed/build.mjs. Needs sample.json (undotted {paragraph, page}) in scripts/speed/.
- * Usage: NEKUDOT_SCRATCH=dir node scripts/speed/drive.mjs '<cfg json>' ...   e.g. '{"kind":"ort","model":"nakv1.int8_all.onnx","threads":4}'
+ * Build first: node scripts/speed/build.mjs. sample.json holds the undotted {paragraph, page} text.
+ * Usage: NEKUDOT_RESEARCH=.research node scripts/speed/drive.mjs '<cfg json>' ...   e.g. '{"kind":"ort","model":"nakv1.int8_all.onnx","threads":4}'
  */
 import http from 'node:http';
 import {createReadStream, existsSync, statSync, readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-const {chromium} = createRequire(`${process.env.NEKUDOT_SCRATCH || '/tmp/nekudot-speed'}/runner/`)('playwright'); // pre-installed Playwright
+const {chromium} = createRequire(import.meta.url)('playwright'); // npm i --no-save playwright (or a global install)
 
-// Local paths: S holds downloaded/converted models and the browser/ build output.
-const S = process.env.NEKUDOT_SCRATCH || '/tmp/nekudot-speed';
+// S: research assets from scripts/dev/fetch_research_assets.sh (models/, onnx/).
+const S = process.env.NEKUDOT_RESEARCH || '.research';
 const REPO = new URL('../..', import.meta.url).pathname;
 const routes = [
     ['/ort/', `${REPO}node_modules/onnxruntime-web/dist/`],
