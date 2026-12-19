@@ -17,6 +17,7 @@ Sources: `github.com/elazarg/nakdimon` @ `66ec5b6`, corpus
 | system | DEC | CHA | WOR | VOC | WOR (OOV) | VOC (OOV) |
 |---|---:|---:|---:|---:|---:|---:|
 | Dicta (commercial, morphology + dictionary) | 97.95 | 96.77 | **94.11** | **94.92** | 79.33 | 80.95 |
+| DictaBERT-large-char-menaked, int8, open (`scripts/run_dictabert.mjs --male`) | 98.71 | 97.74 | 93.36 | 94.75 | 73.43 | 77.34 |
 | Morfix | 96.84 | 94.92 | 90.38 | 92.39 | 72.52 | 76.06 |
 | Nakdimon v1 (2022 release) | 97.91 | 96.37 | 89.75 | 91.64 | 63.64 | 68.32 |
 | Nakdimon v2 (2026 release) | 97.75 | 96.06 | 88.75 | 90.76 | 59.53 | 64.59 |
