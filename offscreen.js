@@ -45,10 +45,31 @@ async function loadModel() {
 /** Observability for e2e tests and debugging (answered via 'nekudot-status'). */
 const status = {ready: false, threads: ort.env.wasm.numThreads, isolated: crossOriginIsolated, loadMs: null, error: null};
 
+let modelPromise = null;
+/**
+ * The model, loading it on first use. A failed load is not cached: the next
+ * request retries, so one transient failure (memory pressure, an interrupted
+ * read) can't break every later request. The document also asks the service
+ * worker to replace it, in case the WASM runtime itself is left unusable.
+ */
+function getModel() {
+    if (!modelPromise) {
+        const attempt = loadModel();
+        modelPromise = attempt;
+        attempt.then(() => {
+            status.ready = true;
+            status.error = null;
+        }, (e) => {
+            status.error = String((e && e.message) || e);
+            if (modelPromise === attempt) modelPromise = null;
+            chrome.runtime.sendMessage({type: 'nekudot-offscreen-broken'}).catch(() => {});
+        });
+    }
+    return modelPromise;
+}
+
 // Start loading immediately: this document is only created when inference is about to be needed.
-const modelPromise = loadModel().then(
-    p => { status.ready = true; return p; },
-    e => { status.error = String((e && e.message) || e); throw e; });
+getModel().catch(() => {});
 
 let idleTimer = null;
 let active = 0;
@@ -77,7 +98,7 @@ async function handleRequest(port, segments) {
     try {
         let predict;
         try {
-            predict = await modelPromise;
+            predict = await getModel();
         } catch (e) {
             console.error('Nekudot: model failed to load', e);
             post(port, {type: 'fatal', reason: 'model failed to load'});
@@ -110,9 +131,15 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (!msg || msg.type !== 'nekudot-status') return false;
+    if (!msg) return false;
+    // Readiness probe from the service worker: answering at all means our listeners are registered.
+    if (msg.type === 'nekudot-ping') {
+        sendResponse(true);
+        return false;
+    }
+    if (msg.type !== 'nekudot-status') return false;
     touch();
     // Resolve once loading has settled, so callers can await readiness.
-    modelPromise.then(() => sendResponse(status), () => sendResponse(status));
+    getModel().then(() => sendResponse(status), () => sendResponse(status));
     return true; // async response
 });

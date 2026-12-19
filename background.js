@@ -5,6 +5,9 @@
 
 const OFFSCREEN_URL = 'offscreen.html';
 let creating = null; // in-flight createDocument promise (concurrent callers share it)
+let closing = null;  // in-flight closeDocument promise (creation waits for it)
+let inflight = 0;    // relays currently using the document (it is never closed under one)
+let closeWhenIdle = false; // a close was requested while relays were running
 
 /** Whether the offscreen inference document currently exists. */
 async function hasOffscreen() {
@@ -15,17 +18,55 @@ async function hasOffscreen() {
     return contexts.length > 0;
 }
 
-/** Create the offscreen document if needed. Creating it starts the model load (it prefetches). */
+/**
+ * Create the offscreen document if needed, and resolve only once it is ready to
+ * take requests. Creating it starts the model load (the document prefetches).
+ *
+ * The in-flight `creating` promise is checked before and after the async
+ * existence check: getContexts can list the document before its script has run,
+ * so "exists" alone does not mean "ready". The final ping covers any remaining
+ * window, such as a document a previous service-worker instance created.
+ */
 async function ensureOffscreen() {
-    if (await hasOffscreen()) return;
-    if (!creating) {
+    if (closing) await closing;
+    if (!creating && !(await hasOffscreen()) && !creating) {
         creating = chrome.offscreen.createDocument({
             url: OFFSCREEN_URL,
             reasons: ['WORKERS'],
             justification: 'Runs the on-device niqqud model with multi-threaded WebAssembly.',
+        }).catch((e) => {
+            // Lost a creation race (e.g. against an earlier service-worker
+            // instance): the document exists, which is what we wanted.
+            if (!/single offscreen document/i.test(String(e && e.message))) throw e;
         }).finally(() => { creating = null; });
     }
-    await creating;
+    if (creating) await creating;
+    await waitUntilListening();
+}
+
+/** Ping the document until its listeners answer (at most ~2 s). */
+async function waitUntilListening() {
+    for (let i = 0; i < 40; i++) {
+        try {
+            if (await chrome.runtime.sendMessage({type: 'nekudot-ping'})) return;
+        } catch (e) { /* "Receiving end does not exist": not loaded yet */ }
+        await new Promise(r => setTimeout(r, 50));
+    }
+    throw new Error('offscreen document did not start');
+}
+
+/**
+ * Close the document now if no relay is using it; otherwise as soon as the last
+ * one ends. Never dropped: a dropped idle close would leave the model resident
+ * until the next use, since the document re-arms its idle timer only on activity.
+ */
+function requestClose() {
+    if (inflight > 0) {
+        closeWhenIdle = true;
+        return;
+    }
+    closeWhenIdle = false;
+    closing = chrome.offscreen.closeDocument().catch(() => {}).finally(() => { closing = null; });
 }
 
 /** Prefetch: start loading the model while the content script collects text. */
@@ -39,11 +80,20 @@ globalThis.__nekudotEnsureModel = async () => {
     await ensureOffscreen();
     return chrome.runtime.sendMessage({type: 'nekudot-status'});
 };
+// observability (e2e tests): the idle-timeout path (deferred while a relay is running).
+globalThis.__nekudotIdleClose = () => requestClose();
+// observability (e2e tests): close the document, as the idle timeout does.
+globalThis.__nekudotCloseOffscreen = async () => {
+    requestClose();
+    if (closing) await closing;
+};
 
-// The offscreen document asks to be closed after a few idle minutes (frees its memory).
 chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'nekudot-offscreen-idle')
-        chrome.offscreen.closeDocument().catch(() => {});
+    if (!msg) return;
+    // Idle for a few minutes: close to free memory. Model failed to load:
+    // replace the document (a fresh one retries the whole runtime). Either way,
+    // only once the requests in flight have finished.
+    if (msg.type === 'nekudot-offscreen-idle' || msg.type === 'nekudot-offscreen-broken') requestClose();
 });
 
 // Probe every frame for a live selection (in the DOM or inside a focused
@@ -196,25 +246,40 @@ function post(port, message) {
 
 /** Relay one request: content script <-> offscreen inference document. */
 async function relay(port, msg) {
+    inflight++; // counted from the start, so an idle close can't slip in while we connect
+    let ended = false;
+    const end = () => {
+        if (ended) return;
+        ended = true;
+        if (--inflight === 0 && closeWhenIdle) requestClose();
+    };
     try {
         await ensureOffscreen();
     } catch (e) {
         console.error('Nekudot: cannot start the model', e);
         post(port, {type: 'fatal', reason: 'model failed to load'});
+        end();
         return;
     }
     const worker = chrome.runtime.connect({name: 'nekudot-infer'});
     let finished = false;
     worker.onMessage.addListener((m) => {
         if (m.type === 'done' || m.type === 'fatal') finished = true;
-        if (!post(port, m) || finished) worker.disconnect();
+        if (!post(port, m) || finished) {
+            worker.disconnect();
+            end();
+        }
     });
     worker.onDisconnect.addListener(() => {
         void chrome.runtime.lastError; // e.g. the document closed mid-request
         if (!finished) post(port, {type: 'fatal', reason: 'inference stopped unexpectedly'});
+        end();
     });
     // requester gone (tab closed/navigated): cancel the inference side too
-    port.onDisconnect.addListener(() => { try { worker.disconnect(); } catch (e) { /* gone */ } });
+    port.onDisconnect.addListener(() => {
+        try { worker.disconnect(); } catch (e) { /* gone */ }
+        end();
+    });
     worker.postMessage(msg);
 }
 

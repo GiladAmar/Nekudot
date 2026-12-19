@@ -41,12 +41,14 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
 
     // -- shared Chrome-driving helpers -------------------------------------
 
-    async function openFixture(fixture) {
+    // `dir` serves the same fixture under a distinct URL (the server keys on the
+    // basename), so two tabs of one fixture can be told apart by tabs.query.
+    async function openFixture(fixture, dir = '') {
         const page = await browser.newPage();
         await page.setRequestInterception(true);
         page.on('request', req =>
             req.url().startsWith(origin) ? req.continue() : req.abort());
-        await page.goto(`${origin}/${fixture}`, {waitUntil: 'domcontentloaded', timeout: 30000});
+        await page.goto(`${origin}/${dir}${fixture}`, {waitUntil: 'domcontentloaded', timeout: 30000});
         return page;
     }
 
@@ -168,6 +170,58 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         assert.equal(status.isolated, true,
             'extension pages must be cross-origin isolated (manifest COOP/COEP), or WASM runs single-threaded');
         assert.ok(status.threads >= Math.min(2, os.cpus().length), `expected a thread pool, got ${status.threads}`);
+    });
+
+    // Regression: getContexts can list the offscreen document before its script
+    // has registered listeners, so a request racing the document's creation (first
+    // use after install or after the idle close) found no receiver and failed with
+    // "inference stopped unexpectedly". Two tabs at once also raced createDocument.
+    test('first use while the offscreen document is still being created (two tabs at once)', async () => {
+        const pages = [await openFixture(LIVE, 'a/'), await openFixture(LIVE, 'b/')];
+        for (const page of pages) {
+            await selectAll(page);
+            await armRun(page);
+        }
+        await sw.evaluate(() => globalThis.__nekudotCloseOffscreen());
+        const t0 = performance.now();
+        // no awaiting in between: both requests hit the creation window
+        await Promise.all(pages.map(page => invokeOn(page)));
+        const results = await Promise.all(pages.map(page => waitForStable(page, 0, t0)));
+        for (const [i, {count}] of results.entries())
+            assert.ok(count > 500, `tab ${i} must be fully dotted when its request races document creation (got ${count})`);
+        console.log(`# cold race: ${results.map(r => r.count).join(' + ')} marks, ` +
+            `${(Math.max(...results.map(r => r.totalMs)) / 1000).toFixed(1)}s including model load`);
+        await Promise.all(pages.map(page => page.close()));
+    });
+
+    // Regression: the offscreen document's idle message used to close it
+    // unconditionally, killing a request that was mid-run (rollback + error toast).
+    test('an idle close requested mid-run is deferred, not applied', async () => {
+        const page = await openFixture(LIVE);
+        // ~30x the fixture's text: many 4000-char chunks, so the run streams
+        // results for a while and "mid-run" is a wide, observable window.
+        await page.evaluate(() => {
+            const html = document.body.innerHTML;
+            document.body.innerHTML = Array(30).fill(html).join('');
+        });
+        await selectAll(page);
+        await armRun(page);
+        await sw.evaluate(() => globalThis.__nekudotEnsureModel());
+        const t0 = performance.now();
+        await invokeOn(page);
+        // Wait until results are streaming in while the run is still busy...
+        let midRun = false;
+        for (let i = 0; i < 400 && !midRun; i++) {
+            midRun = await page.evaluate(() => document.documentElement.hasAttribute('data-nekudot-busy')) &&
+                (await markCount(page)) > 0;
+            if (!midRun) await new Promise(r => setTimeout(r, 10));
+        }
+        assert.ok(midRun, 'test setup: never observed the run mid-flight');
+        // ...then fire the idle-timeout close path.
+        await sw.evaluate(() => globalThis.__nekudotIdleClose());
+        const {count} = await waitForStable(page, 0, t0);
+        assert.ok(count > 10000, `the run must complete despite the idle close (got ${count} marks)`);
+        await page.close();
     });
 
     for (const fixture of FIXTURES) {

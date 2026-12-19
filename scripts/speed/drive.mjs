@@ -9,6 +9,7 @@
 import http from 'node:http';
 import {createReadStream, existsSync, statSync, readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {resolve, sep} from 'node:path';
 const {chromium} = createRequire(import.meta.url)('playwright'); // npm i --no-save playwright (or a global install)
 
 // S: research assets from scripts/dev/fetch_research_assets.sh (models/, onnx/).
@@ -23,16 +24,19 @@ const routes = [
 ];
 const types = {js: 'text/javascript', mjs: 'text/javascript', wasm: 'application/wasm', json: 'application/json', html: 'text/html'};
 http.createServer((req, res) => {
-    let path = decodeURIComponent(req.url.split('?')[0]);
+    let path;
+    try { path = decodeURIComponent(req.url.split('?')[0]); } catch { res.writeHead(400); return res.end(); }
     if (path === '/') path = '/index.html';
     const [pre, dir] = routes.find(([p]) => path.startsWith(p));
-    const file = dir.endsWith('/') ? dir + path.slice(pre.length) : dir;
+    // Resolve, then refuse anything that escapes the route's directory (`..`, encoded or not).
+    const file = dir.endsWith('/') ? resolve(dir, '.' + sep + path.slice(pre.length)) : resolve(dir);
+    if (dir.endsWith('/') && !file.startsWith(resolve(dir) + sep)) { res.writeHead(403); return res.end(); }
     if (!existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
     res.writeHead(200, {'Content-Type': types[file.split('.').pop()] || 'application/octet-stream',
         'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
         'Cross-Origin-Resource-Policy': 'same-origin', 'Cache-Control': 'no-store'});
     createReadStream(file).pipe(res);
-}).listen(8765);
+}).listen(8765, '127.0.0.1'); // loopback only: never serve this machine's files to the network
 
 /** Percentile of a numeric list (nearest-rank). */
 const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p / 100 * s.length) - 1)]; };
