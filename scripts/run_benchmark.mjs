@@ -8,20 +8,18 @@
 // (diacritize_batch, one document per call), and writes `<test-set>/<name>/`
 // so the project's own metrics code can score it next to the other systems.
 //
-// Usage: node scripts/run_benchmark.mjs <test-set-dir> [system-name=Extension] [--model dir]
-// (--model: e.g. dist/model to score the float16-quantized build users get)
+// Usage: node scripts/run_benchmark.mjs <test-set-dir> [system-name=Extension] [--model file.onnx]
+// (--model: score another .onnx, e.g. an int8 variant)
 import {readFile, writeFile, mkdir, readdir} from 'node:fs/promises';
 import {join, dirname, relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-backend-wasm';
-import {loadModelFromDisk} from './model_loader.mjs';
+import {loadPredictor, MODEL_PATH} from './model_loader.mjs';
 import {diacritize_batch, remove_niqqud} from '../text_encoding.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const mi = argv.indexOf('--model');
-const modelDir = mi >= 0 ? argv.splice(mi, 2)[1] : join(repoRoot, 'model');
+const modelPath = mi >= 0 ? argv.splice(mi, 2)[1] : MODEL_PATH;
 const [testSet, name = 'Extension'] = argv;
 if (!testSet) {
     console.error('usage: node scripts/run_benchmark.mjs <test-set-dir> [system-name]');
@@ -43,9 +41,7 @@ async function listFiles(dir) {
     return out;
 }
 
-if (!await tf.setBackend('wasm')) throw new Error('wasm backend unavailable');
-await tf.ready();
-const model = await loadModelFromDisk(modelDir);
+const model = await loadPredictor(modelPath);
 
 const expectedDir = join(testSet, 'expected');
 const files = await listFiles(expectedDir);
@@ -54,7 +50,7 @@ let chars = 0;
 for (const f of files) {
     const undotted = remove_niqqud(await readFile(f, 'utf8'));
     chars += undotted.length;
-    const [dotted] = await diacritize_batch(tf, model, [undotted]);
+    const [dotted] = await diacritize_batch(model, [undotted]);
     // Guard: the extension may only insert marks, never alter letters.
     if (remove_niqqud(dotted) !== undotted) throw new Error(`letters changed in ${f}`);
     const out = join(testSet, name, relative(expectedDir, f));

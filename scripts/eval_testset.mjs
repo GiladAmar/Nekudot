@@ -20,9 +20,7 @@
 import {readFile, writeFile} from 'node:fs/promises';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-backend-wasm';
-import {loadModelFromDisk} from './model_loader.mjs';
+import {loadPredictor} from './model_loader.mjs';
 import {diacritize_batch, remove_niqqud, can_dagesh, can_sin, can_niqqud} from '../text_encoding.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -278,18 +276,16 @@ const sentences = data.sentences;
 sentences.forEach(validateGold);
 const inputs = sentences.map(inputOf);
 
-if (!await tf.setBackend('wasm')) throw new Error('wasm backend unavailable');
-await tf.ready();
-const model = await loadModelFromDisk(join(repoRoot, 'model'));
-await diacritize_batch(tf, model, ['שלום']); // warm-up, excluded from timing
+const model = await loadPredictor();
+await diacritize_batch(model, ['שלום']); // warm-up, excluded from timing
 
 let t0 = performance.now();
 const isoPreds = [];
-for (const s of inputs) isoPreds.push((await diacritize_batch(tf, model, [s]))[0]);
+for (const s of inputs) isoPreds.push((await diacritize_batch(model, [s]))[0]);
 const isoMs = performance.now() - t0;
 
 t0 = performance.now();
-const packedPreds = await diacritize_batch(tf, model, inputs);
+const packedPreds = await diacritize_batch(model, inputs);
 const packedMs = performance.now() - t0;
 
 const iso = evaluate(sentences, isoPreds);

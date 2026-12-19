@@ -1,71 +1,50 @@
-// Modular tfjs imports: only core + layers + backends, instead of the
-// full @tensorflow/tfjs bundle (converters, data, vis, ...).
-import * as tf from '@tensorflow/tfjs-core';
-import {setWasmPaths} from '@tensorflow/tfjs-backend-wasm';
-import '@tensorflow/tfjs-backend-webgl';
-import '@tensorflow/tfjs-backend-cpu';
-import {loadLayersModel} from '@tensorflow/tfjs-layers';
-import {diacritize, diacritize_batch, chunkSegments} from './text_encoding.mjs';
+// The model runs in an offscreen document (offscreen.js), not here: a service
+// worker has no Worker API (so no WASM threads) and Chrome stops it after ~30 s
+// idle, which would force a model reload on almost every use. This worker
+// routes UI events and relays each content-script request to that document.
 
-// WASM (SIMD) is the primary backend: benchmarked 12-35x faster than the
-// plain CPU backend on this BiLSTM, predictable across machines, and immune
-// to the WebGL texture-upload failure class. WebGL remains the fallback.
-async function pick_backend() {
-    setWasmPaths(chrome.runtime.getURL('wasm/'));
-    // Threading is off unconditionally: MV3 service workers have no Worker
-    // API (tfjs's feature detection still reports thread support and then
-    // crashes with "Worker is not defined"), and even where Worker exists
-    // the threaded runtime spawns blob: workers, which this extension's
-    // CSP forbids. Only the single-threaded SIMD binary is shipped.
-    tf.env().set('WASM_HAS_MULTITHREAD_SUPPORT', false);
-    for (const backend of ['wasm', 'webgl', 'cpu']) {
-        try {
-            if (await tf.setBackend(backend)) {
-                await tf.ready();
-                console.log('Nekudot: using backend', backend);
-                globalThis.__nekudotBackend = backend; // observability (e2e tests)
-                return;
-            }
-        } catch (e) {
-            console.warn(`Nekudot: backend ${backend} unavailable`, e);
-        }
+const OFFSCREEN_URL = 'offscreen.html';
+let creating = null; // in-flight createDocument promise (concurrent callers share it)
+
+/** Whether the offscreen inference document currently exists. */
+async function hasOffscreen() {
+    const contexts = await chrome.runtime.getContexts({
+        contextTypes: ['OFFSCREEN_DOCUMENT'],
+        documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)],
+    });
+    return contexts.length > 0;
+}
+
+/** Create the offscreen document if needed. Creating it starts the model load (it prefetches). */
+async function ensureOffscreen() {
+    if (await hasOffscreen()) return;
+    if (!creating) {
+        creating = chrome.offscreen.createDocument({
+            url: OFFSCREEN_URL,
+            reasons: ['WORKERS'],
+            justification: 'Runs the on-device niqqud model with multi-threaded WebAssembly.',
+        }).finally(() => { creating = null; });
     }
-    throw new Error('no tfjs backend available');
+    await creating;
 }
 
-// Segments are processed in chunks (chunkSegments): each chunk is one
-// model.predict call, results stream back per segment, and yielding between
-// chunks keeps the service worker responsive on select-all-sized inputs.
-
-async function load_model() {
-    await pick_backend();
-    const model = await loadLayersModel(chrome.runtime.getURL("model/model.json"));
-    // Warm-up: the first predict compiles kernels/shaders; pay that cost at
-    // load time instead of on the user's first click.
-    await diacritize(tf, model, 'א');
-    return model;
-}
-
-// Lazy + memoized: the service worker wakes for plenty of model-free work
-// (Remove nikud, opening the paste page, frame probes) and must not pay
-// backend init + 10MB of weights + warm-up for those. The add-nikud call
-// sites prefetch so the model loads while the content script collects text.
-let modelPromise = null;
+/** Prefetch: start loading the model while the content script collects text. */
 function getModel() {
-    if (!modelPromise) {
-        const attempt = load_model();
-        modelPromise = attempt;
-        // a transient load failure must not poison every later request
-        attempt.catch(() => {
-            if (modelPromise === attempt) modelPromise = null;
-        });
-        // observability (e2e tests)
-        globalThis.__nekudotModelReady = attempt.then(() => true, () => false);
-    }
-    return modelPromise;
+    ensureOffscreen().catch(e => console.warn('Nekudot: offscreen document unavailable', e));
 }
-// observability (e2e tests): force the lazy load and await readiness
-globalThis.__nekudotEnsureModel = () => getModel().then(() => true, () => false);
+
+// observability (e2e tests): ensure the model is loaded; resolves to the
+// offscreen document's status {ready, threads, isolated, loadMs, error}.
+globalThis.__nekudotEnsureModel = async () => {
+    await ensureOffscreen();
+    return chrome.runtime.sendMessage({type: 'nekudot-status'});
+};
+
+// The offscreen document asks to be closed after a few idle minutes (frees its memory).
+chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === 'nekudot-offscreen-idle')
+        chrome.offscreen.closeDocument().catch(() => {});
+});
 
 // Probe every frame for a live selection (in the DOM or inside a focused
 // input/textarea), then inject `file` into exactly the frames that have
@@ -205,6 +184,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     invoke(tab, 'content.js');
 });
 
+/** Post if the port is still open; false once it has gone away. */
 function post(port, message) {
     try {
         port.postMessage(message);
@@ -214,36 +194,34 @@ function post(port, message) {
     }
 }
 
-async function handleRequest(port, segments) {
-    let m;
+/** Relay one request: content script <-> offscreen inference document. */
+async function relay(port, msg) {
     try {
-        m = await getModel();
+        await ensureOffscreen();
     } catch (e) {
-        console.error('Nekudot: model failed to load', e);
+        console.error('Nekudot: cannot start the model', e);
         post(port, {type: 'fatal', reason: 'model failed to load'});
         return;
     }
-
-    try {
-        for (const chunk of chunkSegments(segments)) {
-            const results = await diacritize_batch(tf, m, chunk.map(s => s.text));
-            for (let j = 0; j < chunk.length; j++) {
-                if (!post(port, {type: 'result', id: chunk[j].id, text: results[j]}))
-                    return;
-            }
-            await new Promise(resolve => setTimeout(resolve, 0));
-        }
-        post(port, {type: 'done'});
-    } catch (e) {
-        console.error('Nekudot: diacritization failed', e);
-        post(port, {type: 'fatal', reason: String((e && e.message) || e)});
-    }
+    const worker = chrome.runtime.connect({name: 'nekudot-infer'});
+    let finished = false;
+    worker.onMessage.addListener((m) => {
+        if (m.type === 'done' || m.type === 'fatal') finished = true;
+        if (!post(port, m) || finished) worker.disconnect();
+    });
+    worker.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError; // e.g. the document closed mid-request
+        if (!finished) post(port, {type: 'fatal', reason: 'inference stopped unexpectedly'});
+    });
+    // requester gone (tab closed/navigated): cancel the inference side too
+    port.onDisconnect.addListener(() => { try { worker.disconnect(); } catch (e) { /* gone */ } });
+    worker.postMessage(msg);
 }
 
 chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'nekudot') return;
     port.onMessage.addListener((msg) => {
         if (msg && msg.type === 'diacritize' && Array.isArray(msg.segments))
-            handleRequest(port, msg.segments);
+            relay(port, msg);
     });
 });

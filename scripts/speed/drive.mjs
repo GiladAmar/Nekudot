@@ -1,30 +1,28 @@
-// Scratch paths below (S, nodePaths) point at locally downloaded models/packages; adjust before running.
 /**
- * Serve the harness cross-origin-isolated (COOP/COEP, needed for WASM threads)
- * and run each configuration in a fresh headless-Chromium page.
- * Usage: node drive.mjs '<cfg query>' ['<cfg query>' ...]
+ * Drive the speed harness: one fresh headless Chromium per configuration, served
+ * cross-origin isolated (COOP/COEP) so WASM threads are available.
+ * Measures load, first inference, warm p50/p95, CPU-seconds (all browser processes,
+ * via CDP SystemInfo) and the renderer's peak RSS (/proc VmHWM).
+ * Build first: node scripts/speed/build.mjs. Needs sample.json (undotted {paragraph, page}) in scripts/speed/.
+ * Usage: NEKUDOT_SCRATCH=dir node scripts/speed/drive.mjs '<cfg json>' ...   e.g. '{"kind":"ort","model":"nakv1.int8_all.onnx","threads":4}'
  */
 import http from 'node:http';
-import {createReadStream, existsSync, statSync} from 'node:fs';
+import {createReadStream, existsSync, statSync, readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
-const require = createRequire('/tmp/claude-0/s/168830946496/scratchpad/runner/');
-const {chromium} = require('playwright');
+const {chromium} = createRequire(`${process.env.NEKUDOT_SCRATCH || '/tmp/nekudot-speed'}/runner/`)('playwright'); // pre-installed Playwright
 
-const S = '/tmp/claude-0/s/168830946496/scratchpad';
-/** URL prefix -> directory or file on disk. */
+// Local paths: S holds downloaded/converted models and the browser/ build output.
+const S = process.env.NEKUDOT_SCRATCH || '/tmp/nekudot-speed';
+const REPO = new URL('../..', import.meta.url).pathname;
 const routes = [
-    ['/tfwasm/', '/home/user/Nekudot/node_modules/@tensorflow/tfjs-backend-wasm/dist/'],
-    ['/ort/', `${S}/runner/node_modules/onnxruntime-web/dist/`],
-    ['/m/cur/', '/home/user/Nekudot/model/'],
-    ['/m/nakv1/', `${S}/models/nakv1_tfjs/`],
-    ['/m/NakdimonV1.onnx', `${S}/dl/nakdimon/spec/fixtures/NakdimonV1.onnx`],
+    ['/ort/', `${REPO}node_modules/onnxruntime-web/dist/`],
     ['/m/dicta.onnx', `${S}/models/dicta/dicta-1.0.int8.onnx`],
     ['/m/tokenizer.json', `${S}/models/dicta/tokenizer.json`],
-    ['/', `${S}/browser/`],
+    ['/m/', `${S}/onnx/`],
+    ['/', `${REPO}scripts/speed/`],
 ];
 const types = {js: 'text/javascript', mjs: 'text/javascript', wasm: 'application/wasm', json: 'application/json', html: 'text/html'};
-
-const server = http.createServer((req, res) => {
+http.createServer((req, res) => {
     let path = decodeURIComponent(req.url.split('?')[0]);
     if (path === '/') path = '/index.html';
     const [pre, dir] = routes.find(([p]) => path.startsWith(p));
@@ -32,18 +30,48 @@ const server = http.createServer((req, res) => {
     if (!existsSync(file) || statSync(file).isDirectory()) { res.writeHead(404); return res.end(); }
     res.writeHead(200, {'Content-Type': types[file.split('.').pop()] || 'application/octet-stream',
         'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp',
-        'Cross-Origin-Resource-Policy': 'same-origin'});
+        'Cross-Origin-Resource-Policy': 'same-origin', 'Cache-Control': 'no-store'});
     createReadStream(file).pipe(res);
 }).listen(8765);
 
-const browser = await chromium.launch();
-for (const cfg of process.argv.slice(2)) {
+/** Percentile of a numeric list (nearest-rank). */
+const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p / 100 * s.length) - 1)]; };
+
+for (const arg of process.argv.slice(2)) {
+    const cfg = JSON.parse(arg);
+    const browser = await chromium.launch();
+    const cdp = await browser.newBrowserCDPSession();
+    /** Total CPU seconds across browser processes, and the renderer pids. */
+    const procs = async () => {
+        const {processInfo} = await cdp.send('SystemInfo.getProcessInfo');
+        return {cpu: processInfo.reduce((a, p) => a + p.cpuTime, 0), renderers: processInfo.filter(p => p.type === 'renderer').map(p => p.id)};
+    };
     const page = await browser.newPage();
     page.on('console', m => m.type() === 'error' && console.error('  console:', m.text().slice(0, 200)));
-    await page.goto(`http://localhost:8765/?${cfg}`);
-    await page.waitForFunction(() => window.__result, null, {timeout: 900_000, polling: 500});
-    console.log(JSON.stringify({q: cfg, ...(await page.evaluate(() => window.__result))}));
-    await page.close();
+    page.on('pageerror', e => console.error('  pageerror:', e.message.slice(0, 300)));
+    await page.goto('http://localhost:8765/');
+    await page.waitForFunction(() => window.harnessReady);
+    const p0 = await procs();
+    const t0 = Date.now();
+    const loaded = await page.evaluate(c => window.harness.load(c), cfg);
+    const coldWallMs = Date.now() - t0;
+    const out = {cfg, ...loaded, coldWallMs};
+    const slow = cfg.kind === 'dicta';
+    for (const [key, reps] of [['paragraph', slow ? 6 : 30], ['page', slow ? 3 : 8]]) {
+        const a = await procs();
+        const {chars, ms} = await page.evaluate(([k, r]) => window.harness.bench(k, r), [key, reps]);
+        const b = await procs();
+        const total = ms.reduce((x, y) => x + y, 0);
+        out[key] = {chars, p50: Math.round(pct(ms, 50)), p95: Math.round(pct(ms, 95)),
+            cps: Math.round(chars * ms.length / total * 1000),
+            cpuMsPer1kChars: Math.round((b.cpu - a.cpu) * 1000 / (chars * ms.length / 1000))};
+    }
+    out.jsMemMB = Math.round((await page.evaluate(() => window.harness.memory())) / 1e6);
+    const {renderers} = await procs();
+    out.peakRssMB = Math.max(...renderers.map(pid => {
+        try { return Number(/VmHWM:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))[1]) / 1024; } catch { return 0; }
+    })) | 0;
+    console.log(JSON.stringify(out));
+    await browser.close();
 }
-await browser.close();
-server.close();
+process.exit(0);

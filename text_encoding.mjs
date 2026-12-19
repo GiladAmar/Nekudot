@@ -115,10 +115,42 @@ const HEBREW_TOKEN_MIN = ALL_TOKENS.indexOf(HEBREW_LETTERS[0]);
 // the whole intermediate activation set alive at once.
 const ROWS_PER_PREDICT = 512;
 
-// Run the model over encoded rows and return per-token argmax classes for
-// the three heads as plain typed arrays (length rows.length * MAXLEN each).
-// Rows without Hebrew keep class 0 (no marks) and are never predicted.
-async function run_model(tf, model, rows) {
+/**
+ * A predictor runs the model on a batch of encoded rows.
+ * @callback Predictor
+ * @param {Int32Array} ids  token ids, row-major, length batch * MAXLEN
+ * @param {number} batch    number of rows
+ * @returns {Promise<{niqqud: Int32Array, dagesh: Int32Array, sin: Int32Array}>}
+ *          per-token argmax classes, each of length batch * MAXLEN
+ */
+
+/**
+ * Build a Predictor over an onnxruntime-web session of model/nekudot.onnx
+ * (int32 input "input" [batch, time]; int32 class outputs N, D, S).
+ * `ort` is passed in so this module stays runtime-agnostic and dependency-free.
+ * @param {object} ort       the onnxruntime-web module
+ * @param {object} session   an ort.InferenceSession
+ * @returns {Predictor}
+ */
+function ortPredictor(ort, session) {
+    return async (ids, batch) => {
+        const input = new ort.Tensor('int32', ids, [batch, MAXLEN]);
+        const out = await session.run({input});
+        const heads = {niqqud: out.N.data, dagesh: out.D.data, sin: out.S.data};
+        input.dispose?.();
+        for (const t of Object.values(out)) t.dispose?.();
+        return heads;
+    };
+}
+
+/**
+ * Run the model over encoded rows; return per-token argmax classes for the
+ * three heads (length rows.length * MAXLEN each). Rows without Hebrew keep
+ * class 0 (no marks) and are never predicted.
+ * @param {Predictor} predict
+ * @param {number[][]} rows  token-id rows of length MAXLEN
+ */
+async function run_model(predict, rows) {
     const heads = {
         niqqud: new Int32Array(rows.length * MAXLEN),
         dagesh: new Int32Array(rows.length * MAXLEN),
@@ -132,15 +164,9 @@ async function run_model(tf, model, rows) {
 
     for (let start = 0; start < kept.length; start += ROWS_PER_PREDICT) {
         const indices = kept.slice(start, start + ROWS_PER_PREDICT);
-        const argmaxes = tf.tidy(() => {
-            const input = tf.tensor2d(indices.map(i => rows[i]), [indices.length, MAXLEN], 'float32');
-            const outputs = model.predict(input, {batchSize: 64}); // [niqqud, dagesh, sin]
-            // functional API: modular tfjs-core does not register chained tensor ops
-            return outputs.map(h => tf.argMax(h, -1));
-        });
-        // async readback: no dataSync() stall on the GPU pipeline
-        const [niqqud, dagesh, sin] = await Promise.all(argmaxes.map(t => t.data()));
-        argmaxes.forEach(t => t.dispose());
+        const ids = new Int32Array(indices.length * MAXLEN);
+        indices.forEach((r, j) => ids.set(rows[r], j * MAXLEN));
+        const {niqqud, dagesh, sin} = await predict(ids, indices.length);
         for (let j = 0; j < indices.length; j++) {
             const dst = indices[j] * MAXLEN;
             const src = j * MAXLEN;
@@ -160,11 +186,16 @@ async function run_model(tf, model, rows) {
 // (split_to_rows re-emits every consumed delimiter), so segment i's
 // characters live at [sum(len_j + 1 for j < i), ... + len_i) of the
 // filtered stream. Returns one dotted string per input segment, in order.
-async function diacritize_batch(tf, model, texts) {
+/**
+ * @param {Predictor} predict
+ * @param {string[]} texts
+ * @returns {Promise<string[]>}
+ */
+async function diacritize_batch(predict, texts) {
     const undotted = texts.map(remove_niqqud);
     const joined = undotted.map(t => t.replace(/./gms, normalize)).join(' ');
     const rows = split_to_rows(joined, MAXLEN);
-    const heads = await run_model(tf, model, rows);
+    const heads = await run_model(predict, rows);
 
     // Map each character of `joined` to its slot in the padded row stream.
     // One Int32Array rather than flattening the rows into a JS array and
@@ -190,8 +221,9 @@ async function diacritize_batch(tf, model, texts) {
     return out;
 }
 
-async function diacritize(tf, model, text) {
-    return (await diacritize_batch(tf, model, [text]))[0];
+/** @param {Predictor} predict  @param {string} text */
+async function diacritize(predict, text) {
+    return (await diacritize_batch(predict, [text]))[0];
 }
 
 // Group segments into per-predict batches by CHARACTER count, not segment
@@ -221,6 +253,6 @@ export {
     MAXLEN, niqqud_array, dagesh_array, sin_array,
     HEBREW_LETTERS, VALID_LETTERS, SPECIAL_TOKENS, ALL_TOKENS,
     normalize, split_to_rows, can_dagesh, can_sin, can_niqqud,
-    remove_niqqud, HEBREW_MARKS_RE, diacritize, diacritize_batch,
+    remove_niqqud, HEBREW_MARKS_RE, diacritize, diacritize_batch, ortPredictor,
     chunkSegments, CHARS_PER_CHUNK,
 };

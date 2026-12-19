@@ -1,5 +1,21 @@
 # What's new in Nekudot
 
+## Unreleased
+
+### Faster
+
+- **Up to 13x faster.** A paragraph now takes about 75 ms instead of 0.5 s, and a
+  5,000-character page about 0.35 s instead of 4.4 s. The model moved from
+  TensorFlow.js to ONNX Runtime Web, runs multi-threaded in a hidden extension
+  page, and stays loaded between uses instead of reloading after 30 s idle.
+- **Smaller download** (7.9 MB instead of 10.4 MB), and about 3.5x less CPU per character.
+
+### Better nikud
+
+- **More accurate model** (Nakdimon v1 weights): 89.6% of words fully right on
+  the Nakdimon benchmark, up from 87.1%, and +7 points on words the model
+  has not seen before.
+
 ## Version 2.0.1 (2026-09-07)
 
 ### New

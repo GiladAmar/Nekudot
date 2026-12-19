@@ -24,15 +24,25 @@ describe('manifest', () => {
     });
 
     test('permissions stay minimal', () => {
+        // offscreen: hosts the model with threaded WASM (no install warning)
         assert.deepEqual([...manifest.permissions].sort(),
-            ['activeTab', 'contextMenus', 'scripting']);
+            ['activeTab', 'contextMenus', 'offscreen', 'scripting']);
+    });
+
+    test('extension pages are cross-origin isolated (SharedArrayBuffer for WASM threads)', () => {
+        assert.equal(manifest.cross_origin_embedder_policy?.value, 'require-corp');
+        assert.equal(manifest.cross_origin_opener_policy?.value, 'same-origin');
+    });
+
+    test('minimum Chrome covers chrome.runtime.getContexts (116)', () => {
+        assert.ok(Number(manifest.minimum_chrome_version) >= 116);
     });
 
     test('keyboard command is declared', () => {
         assert.ok(manifest.commands['add-nekudot'].suggested_key.default);
     });
 
-    test('CSP allows WebAssembly for the wasm backend', () => {
+    test('CSP allows WebAssembly for onnxruntime-web', () => {
         assert.match(manifest.content_security_policy.extension_pages,
             /'wasm-unsafe-eval'/);
     });

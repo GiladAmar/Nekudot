@@ -1,6 +1,5 @@
-// Scratch paths below (S, nodePaths) point at locally downloaded models/packages; adjust before running.
-// Bundle entry.mjs for the browser; tfjs comes from the repo, ort from runner/.
-import {build} from '/tmp/claude-0/s/168830946496/scratchpad/runner/node_modules/esbuild/lib/main.js';
-await build({entryPoints: ['entry.mjs'], bundle: true, format: 'esm', outfile: 'bench.js',
-    nodePaths: ['/home/user/Nekudot/node_modules', '/tmp/claude-0/s/168830946496/scratchpad/runner/node_modules'],
+// Bundle scripts/speed/entry.mjs for the browser harness (onnxruntime-web from the repo).
+import {build} from 'esbuild'; // npm i --no-save esbuild
+await build({entryPoints: [new URL('entry.mjs', import.meta.url).pathname], bundle: true, format: 'esm', outfile: new URL('bench.js', import.meta.url).pathname,
+    
     platform: 'browser', logLevel: 'warning', external: ['fs', 'path', 'worker_threads', 'perf_hooks', 'os', 'crypto']});

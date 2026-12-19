@@ -55,6 +55,11 @@ How each model was run:
   That is far below every other system, with real errors, not a convention mismatch
   (שֶׁמֶּחַקְרוּ for שֶׁמֶּחְקָרוֹ). Small, but not usable.
 
+> **Done (see `eval/RUNTIME.md`):** the extension now ships the Nakdimon v1 weights,
+> int8, on onnxruntime-web with 4 threads in an offscreen document.
+> Measured in the real extension: 6.6× faster per paragraph, 13× per page, and WOR 89.59.
+> The sections below are the analysis that led there.
+
 ## Recommendation for the extension (offline only, no LLMs)
 
 The extension stays fully offline. The live Nakdan API and LLMs are out of scope,

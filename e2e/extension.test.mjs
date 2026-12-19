@@ -2,7 +2,7 @@
 // opens locally served snapshots of real news homepages, simulates Ctrl+A,
 // invokes the extension exactly like the toolbar click does, then inspects
 // the FINAL page HTML: every Hebrew-bearing element type must have received
-// niqqud. Reports the active tfjs backend and end-to-end timing.
+// niqqud. Reports the offscreen inference status (threads, isolation) and timing.
 //
 // Prereqs: `npm run build` (dist/) and `npm run fixtures` (page snapshots).
 // Run with: npm run test:e2e
@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile, mkdtemp, cp} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {createServer} from 'node:http';
-import {tmpdir} from 'node:os';
+import os, {tmpdir} from 'node:os';
 import {join, dirname, basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import puppeteer from 'puppeteer';
@@ -141,6 +141,8 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
 
         browser = await puppeteer.launch({
             headless: true,
+            // optional: point at an installed Chrome/Chromium instead of puppeteer's download
+            ...(process.env.CHROME_PATH ? {executablePath: process.env.CHROME_PATH} : {}),
             args: [
                 `--disable-extensions-except=${extDir}`,
                 `--load-extension=${extDir}`,
@@ -159,13 +161,13 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         if (server) server.close();
     });
 
-    test('service worker initializes the wasm backend and loads the model', async () => {
-        const ready = await sw.evaluate(() => globalThis.__nekudotEnsureModel());
-        assert.equal(ready, true, 'model must load and warm up');
-        const backend = await sw.evaluate(() => globalThis.__nekudotBackend);
-        console.log(`# backend in real Chrome service worker: ${backend}`);
-        assert.equal(backend, 'wasm',
-            'wasm must initialize in the MV3 service worker (regression: Worker is not defined)');
+    test('offscreen document loads the model with multi-threaded WASM', async () => {
+        const status = await sw.evaluate(() => globalThis.__nekudotEnsureModel());
+        console.log(`# offscreen inference: ${JSON.stringify(status)}`);
+        assert.equal(status.ready, true, `model must load and warm up (${status.error})`);
+        assert.equal(status.isolated, true,
+            'extension pages must be cross-origin isolated (manifest COOP/COEP), or WASM runs single-threaded');
+        assert.ok(status.threads >= Math.min(2, os.cpus().length), `expected a thread pool, got ${status.threads}`);
     });
 
     for (const fixture of FIXTURES) {
@@ -285,9 +287,13 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         assert.ok(newDivMarks > 10, 'the scrolled-in content must receive niqqud');
         assert.equal(incremental.count - first.count, newDivMarks,
             'a re-run must add marks only inside the newly loaded content');
-        assert.ok(incremental.totalMs < first.totalMs / 2,
-            `incremental run (${incremental.totalMs.toFixed(0)}ms) should be far faster ` +
-            `than the full run (${first.totalMs.toFixed(0)}ms)`);
+        // Timing is only observable when the full run spans several 250 ms polls;
+        // with the threaded model a full fixture run often finishes inside one
+        // poll. The mark-count equality above is the real "no reprocessing" check.
+        if (first.totalMs > 1500)
+            assert.ok(incremental.totalMs < first.totalMs / 2,
+                `incremental run (${incremental.totalMs.toFixed(0)}ms) should be far faster ` +
+                `than the full run (${first.totalMs.toFixed(0)}ms)`);
         console.log(`# incremental re-run: full page ${(first.totalMs / 1000).toFixed(1)}s, ` +
             `new-content-only ${(incremental.totalMs / 1000).toFixed(1)}s (+${newDivMarks} marks)`);
         await page.close();

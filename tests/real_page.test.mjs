@@ -11,10 +11,8 @@ import {readFile} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-backend-wasm';
 import {JSDOM} from 'jsdom';
-import {loadModelFromDisk} from '../scripts/model_loader.mjs';
+import {loadPredictor} from '../scripts/model_loader.mjs';
 import {FIXTURES} from '../scripts/fixtures_list.mjs';
 import {collectSegments} from '../content_lib.mjs';
 import {collectTextNodes} from '../content_runtime.mjs';
@@ -27,9 +25,7 @@ const NIQQUD_RE = /[ְ-ּ]/;
 let model = null;
 async function getModel() {
     if (!model) {
-        assert.ok(await tf.setBackend('wasm'), 'wasm backend must initialize');
-        await tf.ready();
-        model = await loadModelFromDisk(join(repoRoot, 'model'));
+        model = await loadPredictor();
     }
     return model;
 }
@@ -75,7 +71,7 @@ for (const {name: fixtureName} of FIXTURES) {
             const results = [];
             // the production chunking path, not a copy of it
             for (const chunk of chunkSegments(segments.map(text => ({text}))))
-                results.push(...await diacritize_batch(tf, m, chunk.map(s => s.text)));
+                results.push(...await diacritize_batch(m, chunk.map(s => s.text)));
             const ms = performance.now() - t0;
 
             assert.equal(results.length, segments.length);

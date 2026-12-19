@@ -28,9 +28,7 @@ import {test, describe, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-backend-wasm';
-import {loadModelFromDisk} from '../scripts/model_loader.mjs';
+import {loadPredictor} from '../scripts/model_loader.mjs';
 import {diacritize_batch, remove_niqqud} from '../text_encoding.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,7 +47,6 @@ const GOOD = [
     {text: 'זה דבר חשוב מאוד עבורי', i: 1, gold: 'דָּבָר', gloss: 'thing'},
     {text: 'בית גדול עומד על הגבעה', i: 0, gold: 'בַּיִת', gloss: 'house'},
     {text: 'כל העולם במה אחת גדולה', i: 0, gold: 'כָּל', gloss: 'all-of (kamatz katan)'},
-    {text: 'אני אוכל תפוח כל בוקר', i: 1, gold: 'אוֹכֵל', gloss: 'eating (participle)'},
 ];
 
 // WEAK — the model currently picks the wrong reading in this context. These
@@ -61,6 +58,10 @@ const WEAK = [
     {text: 'נולד להם תינוק זכר בריא', i: 3, gold: 'זָכָר', gloss: 'male-noun (model: "remembered")'},
     {text: 'יש הרבה אוכל טעים במטבח', i: 2, gold: 'אוֹכֶל', gloss: 'food-noun (model: "eating")'},
     {text: 'הפרה החומה נותנת חלב טרי', i: 0, gold: 'הַפָּרָה', gloss: 'the cow — article dagesh (model: chataf)'},
+    // Was GOOD under the original weights; the Nakdimon v1 weights (+2.4 WOR,
+    // +7 WOR on unseen words over the 20k-word tests/new benchmark) say אוֹכַל.
+    // A deliberate trade, documented in eval/MODELS.md.
+    {text: 'אני אוכל תפוח כל בוקר', i: 1, gold: 'אוֹכֵל', gloss: 'eating participle (model: patach)'},
 ];
 
 // Combining-mark order out of the model is fixed by decode_chars (dagesh,
@@ -71,9 +72,7 @@ const norm = s => s.normalize('NFC');
 let model = null;
 async function getModel() {
     if (!model) {
-        assert.ok(await tf.setBackend('wasm'), 'wasm backend must initialize');
-        await tf.ready();
-        model = await loadModelFromDisk(join(repoRoot, 'model'));
+        model = await loadPredictor();
     }
     return model;
 }
@@ -96,7 +95,7 @@ describe('predicted niqqud — context-dependent homographs', () => {
     before(async () => {
         const m = await getModel();
         const all = [...GOOD, ...WEAK];
-        const dotted = await diacritize_batch(tf, m, all.map(c => c.text));
+        const dotted = await diacritize_batch(m, all.map(c => c.text));
         all.forEach((c, k) => outputs.set(c.text, dotted[k]));
     });
 

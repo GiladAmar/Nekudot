@@ -2,27 +2,20 @@ import {test, describe, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import * as tf from '@tensorflow/tfjs-core';
-// wasm backend: same numerics as in the extension, ~30x faster suite than cpu
-import '@tensorflow/tfjs-backend-wasm';
-import '@tensorflow/tfjs-backend-cpu';
-import {loadModelFromDisk} from '../scripts/model_loader.mjs';
+import {loadPredictor} from '../scripts/model_loader.mjs';
 import {normalize, split_to_rows, remove_niqqud, diacritize, diacritize_batch} from '../text_encoding.mjs';
 
 const MAXLEN = 90;
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-assert.ok(await tf.setBackend('wasm'), 'wasm backend must initialize — tests must not silently fall back to cpu');
-await tf.ready();
-assert.equal(tf.getBackend(), 'wasm');
 
 function encode(text) {
     return text.replace(/./gms, normalize);
 }
 
 function assertValidRows(rows, text) {
-    // Every row must be exactly MAXLEN, otherwise tf.tensor2d gets ragged
-    // input and the WebGL backend crashes with "offset is out of bounds".
+    // Every row must be exactly MAXLEN, otherwise the [batch, MAXLEN]
+    // input tensor is ragged and its rows misalign with the outputs.
     for (const row of rows)
         assert.equal(row.length, MAXLEN, `row length ${row.length} !== ${MAXLEN}`);
 
@@ -86,11 +79,9 @@ describe('split_to_rows', () => {
         ].join(' ');
         const text = encode(blob);
         assertValidRows(split_to_rows(text, MAXLEN), text);
-        // The declared-shape tensor build used by diacritize() must not throw.
+        // The flat [rows, MAXLEN] buffer run_model builds must be exactly filled.
         const rows = split_to_rows(text, MAXLEN);
-        const t = tf.tensor2d(rows, [rows.length, MAXLEN], 'float32');
-        assert.deepEqual(t.shape, [rows.length, MAXLEN]);
-        t.dispose();
+        assert.equal(rows.flat().length, rows.length * MAXLEN);
     });
 
     test('all Unicode whitespace normalizes to a space', () => {
@@ -130,11 +121,11 @@ describe('end-to-end with the real model', () => {
     let model;
 
     before(async () => {
-        model = await loadModelFromDisk(join(repoRoot, 'model'));
+        model = await loadPredictor();
     });
 
     test('short sentence gets niqqud', async () => {
-        const out = await diacritize(tf, model, 'הם חלק ממאמצי האגודה הלאומית');
+        const out = await diacritize(model, 'הם חלק ממאמצי האגודה הלאומית');
         assert.ok(/[ְ-ּ]/.test(out), 'output should contain niqqud marks');
         assert.equal(remove_niqqud(out), 'הם חלק ממאמצי האגודה הלאומית');
     });
@@ -147,26 +138,26 @@ describe('end-to-end with the real model', () => {
             'כותרת ראשית: דבר מה קרה היום בבוקר.',
             'עוד פסקה עם טקסט עברי רגיל שאמור לקבל ניקוד תקין.',
         ].join(' ');
-        const out = await diacritize(tf, model, blob);
+        const out = await diacritize(model, blob);
         // Structure is preserved: stripping the added niqqud returns the input.
         assert.equal(remove_niqqud(out), remove_niqqud(blob));
     });
 
     test('large multi-batch input (forces predict batching)', async () => {
         const blob = Array(200).fill('הם חלק ממאמצי האגודה הלאומית לשמירת הטבע בישראל').join(' ');
-        const out = await diacritize(tf, model, blob);
+        const out = await diacritize(model, blob);
         assert.equal(remove_niqqud(out), blob);
     });
 
     test('characters are preserved exactly, including newlines and tabs', async () => {
         const text = 'שורה ראשונה\nשורה שנייה\tסוף';
-        const out = await diacritize(tf, model, text);
+        const out = await diacritize(model, text);
         assert.equal(remove_niqqud(out), text);
     });
 
     test('maqaf survives the full pipeline verbatim', async () => {
         const text = '\u05D1\u05D9\u05EA\u05BE\u05E1\u05E4\u05E8 \u05D7\u05D3\u05E9';
-        const out = await diacritize(tf, model, text);
+        const out = await diacritize(model, text);
         assert.ok(out.includes('\u05BE'), 'maqaf must not be deleted from dotted text');
         assert.equal(remove_niqqud(out), text);
     });
@@ -181,7 +172,7 @@ describe('end-to-end with the real model', () => {
             'כותרת ראשית: דבר מה קרה היום.',
             'עוד פסקה עם טקסט עברי רגיל.',
         ];
-        const batched = await diacritize_batch(tf, model, texts);
+        const batched = await diacritize_batch(model, texts);
         assert.equal(batched.length, texts.length);
         for (let i = 0; i < texts.length; i++) {
             assert.equal(remove_niqqud(batched[i]), texts[i]);
@@ -193,21 +184,20 @@ describe('end-to-end with the real model', () => {
         // The paste page sends a whole textarea as a single segment, so the
         // per-request accumulators must stay aligned at scale.
         const text = Array(400).fill('\u05D4\u05DD \u05D7\u05DC\u05E7 \u05DE\u05DE\u05D0\u05DE\u05E6\u05D9 \u05D4\u05D0\u05D2\u05D5\u05D3\u05D4 \u05D4\u05DC\u05D0\u05D5\u05DE\u05D9\u05EA').join(' ');
-        const out = await diacritize(tf, model, text);
+        const out = await diacritize(model, text);
         assert.equal(remove_niqqud(out), text);
         assert.ok(/[\u05B0-\u05BC]/.test(out));
     });
 
-    test('no tensor leaks across calls', async () => {
-        await diacritize(tf, model, 'בדיקת זיכרון ראשונה');
-        const before = tf.memory().numTensors;
-        await diacritize_batch(tf, model, ['בדיקת זיכרון שנייה', 'ועוד אחת']);
-        assert.equal(tf.memory().numTensors, before);
+    test('repeated calls are deterministic (no state leaks between runs)', async () => {
+        const a = await diacritize(model, 'בדיקת זיכרון ראשונה');
+        await diacritize_batch(model, ['בדיקת זיכרון שנייה', 'ועוד אחת']);
+        assert.equal(await diacritize(model, 'בדיקת זיכרון ראשונה'), a);
     });
     test('rows without Hebrew are skipped: Latin-only text is returned unchanged', async () => {
         const latin = ('lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(50)).trim();
         const t0 = performance.now();
-        const out = await diacritize(tf, model, latin);
+        const out = await diacritize(model, latin);
         const ms = performance.now() - t0;
         assert.equal(out, latin);
         console.log(`# latin-only blob (${latin.length} chars): ${ms.toFixed(0)}ms`);
@@ -218,7 +208,7 @@ describe('end-to-end with the real model', () => {
             'הם חלק ממאמצי האגודה הלאומית ' +
             'consectetur adipiscing elit. '.repeat(100);
         const t0 = performance.now();
-        const out = await diacritize(tf, model, blob);
+        const out = await diacritize(model, blob);
         const ms = performance.now() - t0;
         assert.equal(remove_niqqud(out), blob);
         assert.ok(/[\u05B0-\u05BC]/.test(out), 'the Hebrew part should still receive niqqud');

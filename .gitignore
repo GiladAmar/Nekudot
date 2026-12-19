@@ -7,3 +7,4 @@ node_modules
 tests/fixtures/*
 !tests/fixtures/regression-page.html
 *.pem
+scripts/speed/bench.js
