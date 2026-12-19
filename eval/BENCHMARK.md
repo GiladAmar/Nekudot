@@ -25,6 +25,7 @@ Sources: `github.com/elazarg/nakdimon` @ `66ec5b6`, corpus
 | Nakdimon v2 (2026 release) | 97.75 | 96.06 | 88.75 | 90.76 | 59.53 | 64.59 |
 | **This extension** | 97.34 | 95.39 | **87.12** | **89.30** | 56.38 | 61.31 |
 | Extension + Nakdimon v1 weights (`scripts/transplant_nakdimon_v1.py`) | 97.87 | 96.30 | 89.54 | 91.50 | 63.32 | 68.13 |
+| Horse Nikud 1.1 (npm SDK) | 93.61 | 89.10 | 71.90 | 76.37 | 40.65 | 47.20 |
 | Snopi | 91.29 | 85.84 | 76.45 | 78.91 | 50.90 | 52.88 |
 | Majority-vote dictionary baseline (MajMod) | 88.04 | 81.22 | 76.14 | 77.10 | 0.85 | 0.85 |
 

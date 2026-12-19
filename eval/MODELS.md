@@ -20,6 +20,7 @@ Every number below was measured here on the held-out Nakdimon test set
 | Interscript heb-vocalized-plane-3.0 (Nov 2026) | 89.24 | 91.03 | 67.00 | 14/22 | 88.7 | offline, ~360 ch/s native | 416 MB | BSD-3 |
 | Nakdimon v2 (2026) | 88.75 | 90.76 | 59.53 | — | — | offline | 21 MB | MIT |
 | current extension model | 87.12 | 89.30 | 56.38 | 14/22 | 87.2 | offline, ~1,300 ch/s | 10.6 MB | — |
+| Horse Nikud 1.1 (npm) | 71.90 | 76.37 | 40.65 | — | — | offline, fast | 5.4 MB | non-commercial only |
 
 How each model was run:
 - **Live Nakdan:** `scripts/run_nakdan_api.mjs`. Nakdan returns defective spelling; its vowels are
@@ -50,7 +51,9 @@ How each model was run:
 - **Frontier LLMs were not run.**
   - **Claude:** an API key can't be passed into this cloud session (see the session notes).
   - **DictaLM 3.0 (1.7B, 12B, 24B):** needs a GPU. Dicta's own report finds nikud hard for LLMs.
-- **Horse Nikud 1.1 is not run yet.** Running its package needs your approval.
+- **Horse Nikud 1.1 scores 71.9 WOR**, run through its own SDK, with no input refused.
+  That is far below every other system, with real errors, not a convention mismatch
+  (שֶׁמֶּחַקְרוּ for שֶׁמֶּחְקָרוֹ). Small, but not usable.
 
 ## Recommendation for the extension
 
