@@ -25,7 +25,9 @@
     "bench": "node scripts/benchmark_backends.mjs",
     "fixtures": "node scripts/fetch_fixture.mjs",
     "test:e2e": "node --test \"e2e/**/*.test.mjs\"",
-    "eval": "node scripts/eval_testset.mjs"
+    "eval": "node scripts/eval_testset.mjs",
+    "bench:run": "node scripts/run_benchmark.mjs",
+    "bench:score": "node scripts/benchmark_metrics.mjs"
   },
   "devDependencies": {
     "buffer": "^6.0.3",
