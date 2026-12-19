@@ -16,6 +16,8 @@ Sources: `github.com/elazarg/nakdimon` @ `66ec5b6`, corpus
 
 | system | DEC | CHA | WOR | VOC | WOR (OOV) | VOC (OOV) |
 |---|---:|---:|---:|---:|---:|---:|
+| Dicta Nakdan, live API Dec 2026 (`scripts/run_nakdan_api.mjs`) | 98.85 | 98.02 | 95.17 | 96.07 | 80.11 | 82.24 |
+| Interscript heb-vocalized-plane-3.0 (`scripts/run_plane.mjs --male`) | 97.78 | 96.17 | 89.24 | 91.03 | 67.00 | 71.02 |
 | Dicta (commercial, morphology + dictionary) | 97.95 | 96.77 | **94.11** | **94.92** | 79.33 | 80.95 |
 | DictaBERT-large-char-menaked, int8, open (`scripts/run_dictabert.mjs --male`) | 98.71 | 97.74 | 93.36 | 94.75 | 73.43 | 77.34 |
 | Morfix | 96.84 | 94.92 | 90.38 | 92.39 | 72.52 | 76.06 |
