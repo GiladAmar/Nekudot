@@ -109,12 +109,15 @@ function decode_chars(undotted_text, heads, charToToken, offset) {
         if (IGNORABLE_RE.test(c)) continue;
         const t = charToToken[k++];
         if (HEBREW_LETTERS.includes(c)) {
+            // Canonical (NFC) order: vowel (combining class 10-20), then
+            // dagesh (21), then shin/sin dot (24/25). Any other order renders
+            // the same but compares and searches as different text.
+            if (can_niqqud(c))
+                output += niqqud_array[heads.niqqud[t]];
             if (can_dagesh(c))
                 output += dagesh_array[heads.dagesh[t]];
             if (can_sin(c))
                 output += sin_array[heads.sin[t]];
-            if (can_niqqud(c))
-                output += niqqud_array[heads.niqqud[t]];
         }
     }
     return output;

@@ -1,6 +1,6 @@
 # What's new in Nekudot
 
-## Unreleased
+## Version 2.1.0 (unreleased)
 
 ### Faster
 
@@ -19,6 +19,9 @@
   hyphens, direction marks and zero-width joiners on web pages are ignored by
   the model and kept in the text.
 - **Words with a geresh (ג׳ירפה, צ׳יפס) now get nikud**, the same as with an apostrophe.
+- **Marks are written in Unicode's standard order** (vowel, then dagesh, then
+  the shin/sin dot), so dotted text you copy compares and searches like the
+  same text from anywhere else.
 
 ### Reliability
 

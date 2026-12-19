@@ -50,8 +50,13 @@ describe('manifest', () => {
         assert.equal(manifest.cross_origin_opener_policy?.value, 'same-origin');
     });
 
-    test('minimum Chrome covers chrome.runtime.getContexts (116)', () => {
-        assert.ok(Number(manifest.minimum_chrome_version) >= 116);
+    test('minimum Chrome is 116, not the offscreen API\'s 109', () => {
+        // Checked on a real Chromium 109.0.5414 build: createDocument rejects
+        // reasons ['WORKERS'] there ("Value must be one of AUDIO_PLAYBACK,
+        // BLOBS, ..."), so 109 would install and then never load the model.
+        // 116 is the first version known to work (it also has getContexts);
+        // lower it only after testing that version for real.
+        assert.equal(manifest.minimum_chrome_version, '116');
     });
 
     test('keyboard command is declared', () => {

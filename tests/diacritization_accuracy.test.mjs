@@ -21,8 +21,11 @@
 //   WEAK  — the model gets these wrong today; run as `todo` so they document
 //           the reviewer's observation without failing CI, and flip to a
 //           visible pass if a better model ever fixes them.
-// An aggregate exact-match score over all cases is printed and floored, so a
-// broad accuracy regression fails loudly even if no single locked case does.
+// Each sentence is diacritized ALONE. The shipped int8 model picks its
+// activation scale per call, so a sentence's marks can change with whatever
+// else shares the batch; batching the cases together would let adding or
+// removing one case flip another. Broad regressions are caught by the corpus
+// floor in tests/testset_accuracy.test.mjs, not by these hand-picked words.
 
 import {test, describe, before} from 'node:test';
 import assert from 'node:assert/strict';
@@ -94,9 +97,8 @@ describe('predicted niqqud — context-dependent homographs', () => {
 
     before(async () => {
         const m = await getModel();
-        const all = [...GOOD, ...WEAK];
-        const dotted = await diacritize_batch(m, all.map(c => c.text));
-        all.forEach((c, k) => outputs.set(c.text, dotted[k]));
+        for (const c of [...GOOD, ...WEAK])
+            outputs.set(c.text, (await diacritize_batch(m, [c.text]))[0]); // one call each: see header
     });
 
     const targetWord = c => outputs.get(c.text).split(' ')[c.i];
@@ -126,17 +128,13 @@ describe('predicted niqqud — context-dependent homographs', () => {
         });
     }
 
-    // Aggregate: a broad accuracy drop should fail even if it doesn't land on
-    // a specific locked case. GOOD are all correct today (10/16 = 0.625), so
-    // floor at 0.5 to catch a real regression without being flaky.
-    test('overall exact-word accuracy stays above the floor', () => {
+    // Summary only (no floor: any GOOD miss already fails above, and the
+    // broad floor lives in tests/testset_accuracy.test.mjs).
+    test('homograph summary', () => {
         const all = [...GOOD, ...WEAK];
         const hits = all.filter(c => norm(targetWord(c)) === norm(c.gold));
-        const acc = hits.length / all.length;
-        const misses = all.filter(c => norm(targetWord(c)) !== norm(c.gold))
-            .map(c => `${c.gloss}: want ${c.gold}, got ${targetWord(c)}`);
-        console.log(`# homograph accuracy: ${hits.length}/${all.length} (${(acc * 100).toFixed(0)}%)`);
-        for (const m of misses) console.log(`#   miss — ${m}`);
-        assert.ok(acc >= 0.5, `homograph accuracy ${(acc * 100).toFixed(0)}% below 50% floor`);
+        console.log(`# homograph accuracy: ${hits.length}/${all.length} (${GOOD.length} locked GOOD)`);
+        for (const c of all.filter(c => !hits.includes(c)))
+            console.log(`#   miss — ${c.gloss}: want ${c.gold}, got ${targetWord(c)}`);
     });
 });

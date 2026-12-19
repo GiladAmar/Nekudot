@@ -10,8 +10,16 @@ let inflight = 0;    // relays currently using the document (it is never closed 
 let closeWhenIdle = false; // a close was requested while relays were running
 let attached = 0;    // relays connected to the document (it may be busy, not dead)
 
-/** Whether the offscreen inference document currently exists. */
+/**
+ * Whether the offscreen inference document currently exists. Defensive: if
+ * chrome.runtime.getContexts is missing (it arrived in Chrome 116, the
+ * manifest minimum), report "no" and let openOffscreen treat
+ * createDocument's "single offscreen document" error as "it already exists".
+ * The ping in ensureOffscreen then decides readiness. (Going below 116 is not
+ * just this: Chrome 109 also rejects the WORKERS reason; see manifest test.)
+ */
 async function hasOffscreen() {
+    if (!chrome.runtime.getContexts) return false;
     const contexts = await chrome.runtime.getContexts({
         contextTypes: ['OFFSCREEN_DOCUMENT'],
         documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)],
@@ -25,12 +33,11 @@ let generation = 0;   // bumped on each createDocument, so a stale "replace" can
 async function openOffscreen() {
     if (closing) await closing;
     if (!creating && !(await hasOffscreen()) && !creating) {
-        generation++;
         creating = chrome.offscreen.createDocument({
             url: OFFSCREEN_URL,
             reasons: ['WORKERS'],
             justification: 'Runs the on-device niqqud model with multi-threaded WebAssembly.',
-        }).catch((e) => {
+        }).then(() => { generation++; }, (e) => {
             // Lost a creation race (e.g. against an earlier service-worker
             // instance): the document exists, which is what we wanted.
             if (!/single offscreen document/i.test(String(e && e.message))) throw e;

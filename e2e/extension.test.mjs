@@ -141,14 +141,21 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         manifest.host_permissions = [`${origin}/*`];
         await writeFile(join(extDir, 'manifest.json'), JSON.stringify(manifest));
 
+        // OLD_CHROME=1: for Chrome < 132, where plain --headless is the old
+        // headless mode that cannot load extensions; ask for the new one.
+        // (Puppeteer 25 could not attach to a Chromium 109 build at all; a
+        // Playwright probe could, which is how the WORKERS-reason limit in
+        // tests/manifest.test.mjs was found.)
+        const oldChrome = Boolean(process.env.OLD_CHROME);
         browser = await puppeteer.launch({
-            headless: true,
+            headless: !oldChrome,
             // optional: point at an installed Chrome/Chromium instead of puppeteer's download
             ...(process.env.CHROME_PATH ? {executablePath: process.env.CHROME_PATH} : {}),
             args: [
                 `--disable-extensions-except=${extDir}`,
                 `--load-extension=${extDir}`,
                 ...(process.env.CI ? ['--no-sandbox'] : []),
+                ...(oldChrome ? ['--headless=new'] : []),
             ],
         });
 
@@ -214,6 +221,35 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         const status = await sw.evaluate(() => globalThis.__nekudotEnsureModel());
         assert.ok(status && status.ready, 'the replacement document has the model loaded');
         await page.close();
+    });
+
+    // background.js copes without chrome.runtime.getContexts (defensive: the
+    // manifest minimum, 116, has it). Remove it so the fallback runs for real:
+    // every request then tries createDocument and must treat "only a single
+    // offscreen document" as "it exists".
+    test('works without chrome.runtime.getContexts (fallback path)', async () => {
+        const removed = await sw.evaluate(async () => {
+            globalThis.__savedGetContexts = chrome.runtime.getContexts;
+            Object.defineProperty(chrome.runtime, 'getContexts', {value: undefined, configurable: true, writable: true});
+            await globalThis.__nekudotCloseOffscreen();
+            return chrome.runtime.getContexts === undefined;
+        });
+        assert.ok(removed, 'test setup: getContexts must really be gone');
+        try {
+            for (const dir of ['old1/', 'old2/']) { // 1st creates the document, 2nd finds it existing
+                const page = await openFixture(LIVE, dir);
+                await selectAll(page);
+                await armRun(page);
+                const t0 = performance.now();
+                await invokeOn(page);
+                const {count} = await waitForStable(page, 0, t0);
+                assert.ok(count > 500, `run in ${dir} must be fully dotted without getContexts (got ${count})`);
+                await page.close();
+            }
+        } finally {
+            await sw.evaluate(() => Object.defineProperty(chrome.runtime, 'getContexts',
+                {value: globalThis.__savedGetContexts, configurable: true, writable: true}));
+        }
     });
 
     // Regression: the offscreen document's idle message used to close it

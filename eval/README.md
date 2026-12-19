@@ -62,6 +62,15 @@ v2.1 (15 s per 5k-char page on 4 cores), needs a 307 MB download and about
    Ignorables are now hidden from the model and kept in the output, and the
    geresh reads as an apostrophe. None of the benchmark corpora contain these
    characters, so the scores above are unaffected; real web pages do contain them.
+10. **int8 is batch-dependent, but not less accurate.** Its marks shift with
+    the other text in the same call (0.57% of characters), which is jitter of
+    ±0.05 WOR around the same mean; fp32 is batch-independent and no better.
+    Packing unrelated page segments into shared rows costs nothing either,
+    unlike the Tashkeel transformer. Through the extension's real page path
+    (`run_benchmark.mjs --page`) the shipped model scores 89.55 WOR. Details:
+    `RUNTIME.md` §2.
+11. **Chrome 109 does not work**, despite offscreen documents existing there:
+    it rejects the `WORKERS` reason. Checked on a real Chromium 109 build.
 
 ## Scripts
 
@@ -69,7 +78,9 @@ v2.1 (15 s per 5k-char page on 4 cores), needs a 307 MB download and about
 |---|---|
 | `scripts/tfjs_to_onnx.py` | Builds `model/nekudot.onnx` from upstream `NakdimonV1.onnx` (byte-identical rebuild with `--int8`), or from a tfjs model dir. A hand-built ONNX graph; no TensorFlow needed. |
 | `scripts/eval_testset.mjs` | 100-sentence evaluation → `RESULTS.md` (`npm run eval`). |
-| `scripts/run_benchmark.mjs` | Shipped pipeline over `<set>/expected` → `<set>/<name>` (`--model x.onnx` for variants). |
+| `scripts/run_benchmark.mjs` | Shipped pipeline over `<set>/expected` → `<set>/<name>` (`--model x.onnx` for variants, `--page` for the whole-page batching path). |
+| `scripts/testset_scoring.mjs` | Scoring for the 100-sentence set, shared by `eval_testset.mjs` and `tests/testset_accuracy.test.mjs`. |
+| `scripts/dev/probe_old_chrome.cjs` | Does the built extension load its model on a given old Chromium? Check before lowering `minimum_chrome_version`. |
 | `scripts/benchmark_metrics.mjs` | Nakdimon metrics port: DEC/CHA/WOR/VOC and OOV, `--golden` self-check, `--json`. |
 | `scripts/run_dictabert.mjs` | DictaBERT or Phonikud int8 ONNX runner (own tokenizer and decoder), `--male`. |
 | `scripts/run_plane.mjs` | Interscript plane runner (reimplemented K-pass decode), `--male`. |

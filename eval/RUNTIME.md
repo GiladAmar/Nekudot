@@ -67,6 +67,40 @@ becomes MatMulInteger, with per-tensor int8 weights. On all 20,474 words of
 WOR_oov 63.42 vs 63.30. Within noise, it is not worse. Quantizing only the
 MatMuls (89.53) gives no speed gain, because the LSTM is where the time goes.
 
+**int8 output depends on its batch-mates; accuracy does not.** Dynamic
+quantization picks one activation scale per call for the whole batch, so the
+marks on a sentence can change with whatever other text is predicted with it:
+0.57% of characters change when random rows from other documents are added
+to each call. fp32 has no such effect (identical output in every batching).
+On `tests/new`, scored by WOR:
+
+| batching | int8 | fp32 |
+|---|---:|---:|
+| one call per document (the benchmark default) | 89.59 | 89.54 |
+| + 40 random batch-mate rows per call, 3 seeds | 89.54 / 89.57 / 89.56 | 89.54 (×3) |
+| page path (`run_benchmark.mjs --page`: lines → `chunkSegments`) | 89.55 | — |
+| one line per row, no packing | 89.50 | 89.52 |
+| all lines of all docs shuffled, packed (unrelated neighbours) | 89.63 / 89.68 | 89.60 / 89.56 |
+
+So the effect is jitter of about ±0.05 WOR around the same mean, and int8 stays
+at least as accurate as fp32 at twice the speed. It ships as is. Two things
+follow from it:
+* The same sentence can get slightly different marks as a selection and as
+  part of a whole page. (Packing already did that before int8.)
+* Tests must not batch unrelated cases together, or adding a case can flip
+  another. `tests/diacritization_accuracy.test.mjs` runs each case alone; the
+  broad floor is `tests/testset_accuracy.test.mjs`.
+
+A deterministic option exists if it is ever needed: weight-only int8
+(DequantizeLinear on the weights, fp32 compute) gives the same 5.4 MB with
+fp32's batch independence, at about fp32 speed (half of int8's).
+
+**Segment packing costs nothing here.** Joining unrelated page segments into
+shared 90-char rows (3x fewer rows) scores the same as giving each line its
+own rows (table above). The Tashkeel port measured a 3.5-point WER loss from
+packing, but that is a transformer that needs an `<EOS>` per row; this BiLSTM's
+context saturates within a few words (see the row-window sweep in `README.md`).
+
 ### Conversion parity
 `scripts/tfjs_to_onnx.py` builds the ONNX graph by hand from the tfjs weights.
 It uses no TensorFlow install. Keras masking becomes `sequence_lens`, the gate
@@ -116,8 +150,19 @@ content script ──port 'nekudot'──▶ service worker (router/relay)
   * WebGPU and WebNN are not used, so nothing depends on their availability.
   * If the model fails to load, the content script gets `fatal`, which rolls
     back the page and shows a notice, as before.
-* **Compatibility.** `minimum_chrome_version` is 116, for `chrome.runtime.getContexts`.
-  Offscreen documents need 109, and WASM SIMD (required by ORT) needs 91.
+* **Compatibility.** `minimum_chrome_version` is 116. Offscreen documents exist
+  from 109, but a real Chromium 109.0.5414 build rejects
+  `createDocument({reasons: ['WORKERS']})` (that reason came later), so the model
+  would never load there. 116 is the first version known to work, and it has
+  `chrome.runtime.getContexts`. background.js still copes without
+  `getContexts` (e2e-tested by removing it). To try a lower minimum, run
+  `scripts/dev/probe_old_chrome.cjs` against that Chromium build first.
+* **Threads: min(4, cores).** ORT's own default and the Tashkeel port use half
+  the logical cores. Here all cores (up to 4) are used, because inference runs
+  in the offscreen document's own process, never on the page's main thread,
+  and only for a short burst (a 5k-char page takes 0.27 s at 4 threads vs
+  0.49 s at 2, for about 13% more CPU in total). On a 2-core machine both
+  cores are busy for that burst, which is what the user is waiting for.
 * **Permissions.** `offscreen` is added. It shows no install warning.
 
 ## 5. Before → after, in the real extension

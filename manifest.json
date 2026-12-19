@@ -1,6 +1,6 @@
 {
   "name": "Nekudot — Hebrew Nikud (vowel marks) on any page",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "One-click nikud (niqqud / Hebrew vowel marks) on any page. Runs on-device — private, offline, no account. ניקוד לכל טקסט",
   "homepage_url": "https://github.com/GiladAmar/Nekudot",
   "manifest_version": 3,

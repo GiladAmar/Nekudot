@@ -166,6 +166,14 @@ describe('end-to-end with the real model', () => {
         assert.equal(strip(b), a);
     });
 
+    test('marks come out in canonical (NFC) order', async () => {
+        // vowel, then dagesh, then shin/sin dot: otherwise copied text renders
+        // the same but compares and searches as different text
+        const out = await diacritize(model, 'שלום, השמש שוקעת והשבת מתחילה בשש');
+        assert.ok(/[\u05C1\u05C2]/.test(out) && /\u05BC/.test(out), 'sample must exercise dagesh and shin/sin dots');
+        assert.equal(out, out.normalize('NFC'));
+    });
+
     test('Hebrew geresh is read like an apostrophe', async () => {
         // separate calls: batched segments share row context
         const geresh = await diacritize(model, 'ג\u05F3ירפה גדולה בגן');
