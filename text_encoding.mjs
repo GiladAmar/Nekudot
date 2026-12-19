@@ -18,7 +18,9 @@ function normalize(c) {
     if (['־', '‒', '–', '—', '―', '−'].includes(c)) return '-';
     if (c === '[') return '(';
     if (c === ']') return ')';
-    if (['´', '‘', '’'].includes(c)) return "'";
+    // Hebrew geresh (ג׳ירפה, צ׳יפס) is the same sign as an ASCII apostrophe;
+    // as 'O' the model left those words unvowelled.
+    if (['´', '‘', '’', '׳'].includes(c)) return "'";
     if (['“', '”', '״'].includes(c)) return '"';
     if ('0123456789'.includes(c)) return '5';
     if (c === '…') return ',';
@@ -80,22 +82,33 @@ function can_niqqud(letter) {
 // (\u05D1\u05D9\u05EA\u05BE\u05E1\u05E4\u05E8 became one glued word).
 const HEBREW_MARKS_RE = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/;
 
+// Invisible format characters that sit INSIDE words on real pages: soft
+// hyphen, combining grapheme joiner, ALM, zero-width space/non-joiner/joiner,
+// LRM/RLM, bidi embeddings/overrides/isolates, word joiner, invisible
+// operators, BOM. The model never saw them; as 'O' tokens mid-word they
+// changed the vowels of the word and its neighbours. They are hidden from the
+// model and kept verbatim in the output.
+const IGNORABLE_RE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
+const IGNORABLE_RE_G = new RegExp(IGNORABLE_RE.source, 'g');
+
 function remove_niqqud(text) {
     return text.replace(new RegExp(HEBREW_MARKS_RE.source, 'g'), '');
 }
 
 // Insert predicted marks into undotted text. The per-character head classes
-// (nq/dg/sn) are aligned to a stream of which this text occupies
-// [offset, offset + length). Characters are preserved exactly — only
-// combining marks are inserted — so callers may substitute the result for
-// the original text in place.
+// (nq/dg/sn) are aligned to a stream of which this text, minus its ignorable
+// characters (IGNORABLE_RE), occupies [offset, offset + that length).
+// Characters are preserved exactly — only combining marks are inserted — so
+// callers may substitute the result for the original text in place.
 function decode_chars(undotted_text, heads, charToToken, offset) {
     let output = '';
+    let k = offset; // position in the model stream (ignorables have none)
     for (let i = 0; i < undotted_text.length; i++) {
         const c = undotted_text[i];
         output += c;
+        if (IGNORABLE_RE.test(c)) continue;
+        const t = charToToken[k++];
         if (HEBREW_LETTERS.includes(c)) {
-            const t = charToToken[offset + i];
             if (can_dagesh(c))
                 output += dagesh_array[heads.dagesh[t]];
             if (can_sin(c))
@@ -193,7 +206,9 @@ async function run_model(predict, rows) {
  */
 async function diacritize_batch(predict, texts) {
     const undotted = texts.map(remove_niqqud);
-    const joined = undotted.map(t => t.replace(/./gms, normalize)).join(' ');
+    // What the model sees: no ignorable characters (decode_chars skips them).
+    const visible = undotted.map(t => t.replace(IGNORABLE_RE_G, ''));
+    const joined = visible.map(t => t.replace(/./gms, normalize)).join(' ');
     const rows = split_to_rows(joined, MAXLEN);
     const heads = await run_model(predict, rows);
 
@@ -214,9 +229,9 @@ async function diacritize_batch(predict, texts) {
 
     const out = [];
     let offset = 0;
-    for (const text of undotted) {
-        out.push(decode_chars(text, heads, charToToken, offset));
-        offset += text.length + 1; // +1 for the joining space
+    for (let i = 0; i < undotted.length; i++) {
+        out.push(decode_chars(undotted[i], heads, charToToken, offset));
+        offset += visible[i].length + 1; // +1 for the joining space
     }
     return out;
 }
@@ -253,6 +268,6 @@ export {
     MAXLEN, niqqud_array, dagesh_array, sin_array,
     HEBREW_LETTERS, VALID_LETTERS, SPECIAL_TOKENS, ALL_TOKENS,
     normalize, split_to_rows, can_dagesh, can_sin, can_niqqud,
-    remove_niqqud, HEBREW_MARKS_RE, diacritize, diacritize_batch, ortPredictor,
+    remove_niqqud, HEBREW_MARKS_RE, IGNORABLE_RE, diacritize, diacritize_batch, ortPredictor,
     chunkSegments, CHARS_PER_CHUNK,
 };

@@ -13,7 +13,7 @@
   },
   "scripts": {
     "test": "node --test \"tests/**/*.test.mjs\"",
-    "copy": "cp manifest.json offscreen.html offscreen.js text_encoding.mjs dist/ && cp -R images dist/images && mkdir -p dist/model dist/ort && cp model/nekudot.onnx dist/model/ && cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm dist/ort/",
+    "copy": "cp manifest.json offscreen.html offscreen.js text_encoding.mjs dist/ && cp -R images dist/images && mkdir -p dist/model dist/ort && cp model/nekudot.onnx licenses/LICENSE-Nakdimon.txt dist/model/ && cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm licenses/LICENSE-onnxruntime.txt dist/ort/",
     "prebuild": "rm -rf dist .parcel-cache",
     "prebuild-dev": "rm -rf dist .parcel-cache",
     "build": "parcel build content.js content_page.js content_undo.js background.js paste.html --no-source-maps --dist-dir dist && npm run copy",

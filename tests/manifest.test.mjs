@@ -23,6 +23,22 @@ describe('manifest', () => {
             'only the extension itself fetches model/*; exposing it lets sites detect the extension');
     });
 
+    test('every permission has a Chrome Web Store justification', async () => {
+        // The store rejects an update that adds a permission without one.
+        const text = await readFile(join(repoRoot, 'store_assets/permission-justifications.txt'), 'utf8');
+        for (const perm of manifest.permissions)
+            assert.match(text, new RegExp(`^${perm}\\n-+\\n`, 'm'), `no justification for "${perm}"`);
+    });
+
+    test('third-party licences ship next to the code and weights they cover', async () => {
+        // MIT requires the notice to accompany redistributed copies.
+        const pkg = JSON.parse(await readFile(join(repoRoot, 'package.json'), 'utf8'));
+        for (const f of ['licenses/LICENSE-Nakdimon.txt', 'licenses/LICENSE-onnxruntime.txt']) {
+            assert.match(await readFile(join(repoRoot, f), 'utf8'), /Permission is hereby granted/);
+            assert.ok(pkg.scripts.copy.includes(f), `${f} must be copied into dist/`);
+        }
+    });
+
     test('permissions stay minimal', () => {
         // offscreen: hosts the model with threaded WASM (no install warning)
         assert.deepEqual([...manifest.permissions].sort(),

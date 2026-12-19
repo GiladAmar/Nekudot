@@ -194,6 +194,28 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         await Promise.all(pages.map(page => page.close()));
     });
 
+    // Regression: a document that exists but never answers (its script failed to
+    // load, or it was half torn down) failed every request until a browser restart.
+    // A page with no listeners stands in for it in the single offscreen slot.
+    test('an offscreen document that never answers is replaced', async () => {
+        await sw.evaluate(async () => {
+            await globalThis.__nekudotCloseOffscreen();
+            await chrome.offscreen.createDocument({
+                url: 'paste.html', reasons: ['WORKERS'], justification: 'e2e: stand-in for a dead document',
+            });
+        });
+        const page = await openFixture(LIVE, 'dead/');
+        await selectAll(page);
+        await armRun(page);
+        const t0 = performance.now();
+        await invokeOn(page);
+        const {count} = await waitForStable(page, 0, t0);
+        assert.ok(count > 500, `a silent document must be replaced, not fail the request (got ${count})`);
+        const status = await sw.evaluate(() => globalThis.__nekudotEnsureModel());
+        assert.ok(status && status.ready, 'the replacement document has the model loaded');
+        await page.close();
+    });
+
     // Regression: the offscreen document's idle message used to close it
     // unconditionally, killing a request that was mid-run (rollback + error toast).
     test('an idle close requested mid-run is deferred, not applied', async () => {

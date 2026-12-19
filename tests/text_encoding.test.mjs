@@ -155,6 +155,25 @@ describe('end-to-end with the real model', () => {
         assert.equal(remove_niqqud(out), text);
     });
 
+    test('invisible in-word characters neither change predictions nor get lost', async () => {
+        // Soft hyphen, RLM, ZWJ, ZWSP, BOM and a bidi isolate inside words, as
+        // on real pages; the model must see the same text as without them.
+        const plain = 'הילד הלך לבית הספר בבוקר וקרא ספר מעניין';
+        const noisy = 'הילד הלך לב\u200Dית\u200F הס\u00ADפר בבו\u200Bקר וק\uFEFFרא \u2067ספר\u2069 מעני\u00ADין';
+        const [a, b] = await diacritize_batch(model, [plain, noisy]);
+        assert.equal(remove_niqqud(b), noisy, 'invisible characters are kept verbatim');
+        const strip = s => s.replace(/[\u00AD\u200B-\u200F\u2066-\u2069\uFEFF]/g, '');
+        assert.equal(strip(b), a);
+    });
+
+    test('Hebrew geresh is read like an apostrophe', async () => {
+        // separate calls: batched segments share row context
+        const geresh = await diacritize(model, 'ג\u05F3ירפה גדולה בגן');
+        const apos = await diacritize(model, "ג'ירפה גדולה בגן");
+        assert.equal(geresh.replace('\u05F3', "'"), apos);
+        assert.ok(/^ג[\u05B0-\u05BC]/.test(geresh), 'the letter before a geresh gets marks');
+    });
+
     test('maqaf survives the full pipeline verbatim', async () => {
         const text = '\u05D1\u05D9\u05EA\u05BE\u05E1\u05E4\u05E8 \u05D7\u05D3\u05E9';
         const out = await diacritize(model, text);

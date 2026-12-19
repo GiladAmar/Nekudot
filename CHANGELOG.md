@@ -15,6 +15,17 @@
 - **More accurate model** (Nakdimon v1 weights): 89.6% of words fully right on
   the Nakdimon benchmark, up from 87.1%, and +7 points on words the model
   has not seen before.
+- **Invisible characters inside words no longer change the vowels.** Soft
+  hyphens, direction marks and zero-width joiners on web pages are ignored by
+  the model and kept in the text.
+- **Words with a geresh (ג׳ירפה, צ׳יפס) now get nikud**, the same as with an apostrophe.
+
+### Reliability
+
+- If the hidden model page stops responding, it is replaced automatically
+  instead of failing until the browser restarts.
+- First use from two tabs at once, and closing the model after a few idle
+  minutes while text is still being processed, no longer drop a request.
 
 ## Version 2.0.1 (2026-09-07)
 

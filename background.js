@@ -8,6 +8,7 @@ let creating = null; // in-flight createDocument promise (concurrent callers sha
 let closing = null;  // in-flight closeDocument promise (creation waits for it)
 let inflight = 0;    // relays currently using the document (it is never closed under one)
 let closeWhenIdle = false; // a close was requested while relays were running
+let attached = 0;    // relays connected to the document (it may be busy, not dead)
 
 /** Whether the offscreen inference document currently exists. */
 async function hasOffscreen() {
@@ -18,18 +19,13 @@ async function hasOffscreen() {
     return contexts.length > 0;
 }
 
-/**
- * Create the offscreen document if needed, and resolve only once it is ready to
- * take requests. Creating it starts the model load (the document prefetches).
- *
- * The in-flight `creating` promise is checked before and after the async
- * existence check: getContexts can list the document before its script has run,
- * so "exists" alone does not mean "ready". The final ping covers any remaining
- * window, such as a document a previous service-worker instance created.
- */
-async function ensureOffscreen() {
+let generation = 0;   // bumped on each createDocument, so a stale "replace" can't close a fresh document
+
+/** Create the offscreen document unless it (or a creation of it) exists. */
+async function openOffscreen() {
     if (closing) await closing;
     if (!creating && !(await hasOffscreen()) && !creating) {
+        generation++;
         creating = chrome.offscreen.createDocument({
             url: OFFSCREEN_URL,
             reasons: ['WORKERS'],
@@ -41,18 +37,51 @@ async function ensureOffscreen() {
         }).finally(() => { creating = null; });
     }
     if (creating) await creating;
-    await waitUntilListening();
 }
 
-/** Ping the document until its listeners answer (at most ~2 s). */
+/**
+ * Create the offscreen document if needed, and resolve only once it is ready to
+ * take requests. Creating it starts the model load (the document prefetches).
+ *
+ * The in-flight `creating` promise is checked before and after the async
+ * existence check: getContexts can list the document before its script has run,
+ * so "exists" alone does not mean "ready". The ping covers any remaining
+ * window, such as a document a previous service-worker instance created.
+ *
+ * A document that exists but never answers (its script failed to load, or it
+ * was left half torn down) would otherwise fail every request until the browser
+ * restarts, so it is replaced once before giving up. Not while a relay is
+ * attached, though: a long model run blocks the document's event loop, so its
+ * silence then means busy, not dead.
+ */
+async function ensureOffscreen() {
+    await openOffscreen();
+    const seen = generation;
+    if (await waitUntilListening()) return;
+    // Busy with another relay's run: keep waiting (bounded) rather than fail.
+    for (let waited = 0; attached > 0; waited++) {
+        if (waited >= 30) throw new Error('offscreen document busy and not answering');
+        if (await waitUntilListening()) return;
+    }
+    if (seen === generation && !closing) {
+        console.warn('Nekudot: offscreen document not answering; replacing it');
+        closing = chrome.offscreen.closeDocument()
+            .catch(() => { /* already gone */ })
+            .finally(() => { closing = null; });
+    }
+    await openOffscreen();
+    if (!(await waitUntilListening())) throw new Error('offscreen document did not start');
+}
+
+/** Ping the document until its listeners answer; false after ~2 s of silence. */
 async function waitUntilListening() {
     for (let i = 0; i < 40; i++) {
         try {
-            if (await chrome.runtime.sendMessage({type: 'nekudot-ping'})) return;
+            if (await chrome.runtime.sendMessage({type: 'nekudot-ping'})) return true;
         } catch (e) { /* "Receiving end does not exist": not loaded yet */ }
         await new Promise(r => setTimeout(r, 50));
     }
-    throw new Error('offscreen document did not start');
+    return false;
 }
 
 /**
@@ -248,9 +277,11 @@ function post(port, message) {
 async function relay(port, msg) {
     inflight++; // counted from the start, so an idle close can't slip in while we connect
     let ended = false;
+    let isAttached = false;
     const end = () => {
         if (ended) return;
         ended = true;
+        if (isAttached) attached--;
         if (--inflight === 0 && closeWhenIdle) requestClose();
     };
     try {
@@ -261,6 +292,8 @@ async function relay(port, msg) {
         end();
         return;
     }
+    attached++;
+    isAttached = true;
     const worker = chrome.runtime.connect({name: 'nekudot-infer'});
     let finished = false;
     worker.onMessage.addListener((m) => {

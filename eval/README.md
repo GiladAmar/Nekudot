@@ -49,6 +49,19 @@ v2.1 (15 s per 5k-char page on 4 cores), needs a 307 MB download and about
    is only viable as an opt-in mode.
 7. **Not viable:** Horse (71.9 WOR, non-commercial licence), Interscript plane-3
    (89.2 WOR at 416 MB), LLMs (excluded: not offline), and the live Nakdan API (online).
+8. **The 90-char row window is not a lever.** On `tests/new`, rows of
+   60/90/120/180/300 chars score 89.56/89.59/89.72/89.60/89.73 WOR, which is
+   within noise (one SE is about 0.2 pt on 20k words), and longer rows are
+   slower. The BiLSTM's useful context saturates early. (The Tashkeel CATT
+   transformer did gain from a wider window; this model doesn't.) To re-run,
+   change `MAXLEN` in `text_encoding.mjs`; the graph's time axis is dynamic.
+9. **Invisible in-word characters used to change the vowels.** A soft hyphen,
+   RLM/LRM, ZWJ/ZWNJ, ZWSP, BOM or a bidi isolate inside a word reached the
+   model as an unknown token and changed predictions for that word and its
+   neighbours. The Hebrew geresh `׳` was unknown too, so ג׳ירפה got no vowels.
+   Ignorables are now hidden from the model and kept in the output, and the
+   geresh reads as an apostrophe. None of the benchmark corpora contain these
+   characters, so the scores above are unaffected; real web pages do contain them.
 
 ## Scripts
 
