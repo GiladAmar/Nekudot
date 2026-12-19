@@ -1,0 +1,10 @@
+{"q":"cfg=tfjs&model=nakv1&threads=1","cfg":"tfjs","threads":1,"isolated":true,"hw":4,"backendThreads":1,"loadMs":342,"paragraph":{"chars":400,"ms":513,"cps":779},"page":{"chars":5000,"ms":3963,"cps":1262}}
+{"q":"cfg=tfjs&model=cur&threads=4","cfg":"tfjs","threads":4,"isolated":true,"hw":4,"backendThreads":1,"loadMs":433,"paragraph":{"chars":400,"ms":437,"cps":916},"page":{"chars":5000,"ms":3170,"cps":1577}}
+{"q":"cfg=ortnak&threads=2","cfg":"ortnak","threads":2,"isolated":true,"hw":4,"loadMs":700,"paragraph":{"chars":400,"ms":201,"cps":1988},"page":{"chars":5000,"ms":1003,"cps":4984}}
+{"q":"cfg=ortnak&threads=4","cfg":"ortnak","threads":4,"isolated":true,"hw":4,"loadMs":709,"paragraph":{"chars":400,"ms":142,"cps":2823},"page":{"chars":5000,"ms":615,"cps":8133}}
+{"q":"cfg=dicta&threads=4&chunk=500","cfg":"dicta","threads":4,"isolated":true,"hw":4,"loadMs":2181,"paragraph":{"chars":400,"ms":1543,"cps":259},"page":{"chars":5000,"ms":19948,"cps":251}}
+{"q":"cfg=dicta&threads=4&chunk=150","cfg":"dicta","threads":4,"isolated":true,"hw":4,"loadMs":2130,"paragraph":{"chars":400,"ms":1603,"cps":250},"page":{"chars":5000,"ms":19790,"cps":253}}
+{"q":"cfg=dicta&threads=4&chunk=150&batch=1","cfg":"dicta","threads":4,"isolated":true,"hw":4,"loadMs":2345,"paragraph":{"chars":400,"ms":1624,"cps":246},"page":{"chars":5000,"ms":21193,"cps":236}}
+{"q":"cfg=dicta&threads=1&chunk=150","cfg":"dicta","threads":1,"isolated":true,"hw":4,"loadMs":2333,"paragraph":{"chars":400,"ms":4580,"cps":87},"page":{"chars":5000,"ms":57110,"cps":88}}
+{"q":"cfg=tfjs&model=cur&threads=1","page":{"chars":5000,"ms":4028,"cps":1241},"paragraph":{"chars":400,"ms":515,"cps":776}}
+{"q":"cfg=ortnak&threads=1","page":{"chars":5000,"ms":1773,"cps":2819},"paragraph":{"chars":400,"ms":319,"cps":1256}}

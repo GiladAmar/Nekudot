@@ -66,9 +66,8 @@ which leaves two offline options:
 | unseen words | 63.3% | 73.4% |
 | homographs | 12/22 | 18/22 |
 | download | 10.6 MB (bundled) | 307 MB (one-time, on first use) |
-| browser speed, WASM 1 thread | ~1,300 ch/s | ~75 ch/s |
-| browser speed, WASM 4 threads | — | ~250 ch/s (500-char paragraph ≈ 2 s; 20k-char page ≈ 80 s) |
-| runtime | tfjs (existing) | onnxruntime-web (new); threads need the extension page cross-origin isolated |
+| browser speed, best config | 8,100 ch/s (onnxruntime-web, 4 threads) | 250 ch/s (onnxruntime-web, 4 threads) |
+| runtime | tfjs today; onnxruntime-web is 2.3–6.5× faster | onnxruntime-web; threads need an offscreen document |
 
 Plan:
 1. **Swap in the Nakdimon v1 weights.** It is a weight copy with no code changes: +2.4 WOR, same size and speed.
@@ -78,3 +77,50 @@ Plan:
    paragraph by paragraph. WebGPU could make it much faster, but that is untested here.
 3. **Longer term, distill.** Label a large text corpus with DictaBERT and retrain the small
    BiLSTM on it. The aim is to lift the 10 MB default toward DictaBERT's accuracy, with no download.
+
+## Speed in the browser (measured)
+
+Headless Chromium, 4-core container, WASM SIMD, page cross-origin isolated (needed for threads).
+Same undotted `tests/new` text for every row: a 400-char paragraph and a 5,000-char page.
+Timings are the median of 3 runs after a warm-up. Harness: `scripts/speed/`. Raw results: `eval/speed_results.jsonl`.
+
+| Model / runtime | Threads | Paragraph (400 ch) | Page (5,000 ch) | Speed vs shipped |
+|---|---:|---:|---:|---:|
+| **Current extension** (tfjs-wasm, shipped config) | 1 | 515 ms | 4.0 s · 1,241 ch/s | 1.0× |
+| Nakdimon v1 weights, tfjs-wasm | 1 | 513 ms | 4.0 s · 1,262 ch/s | 1.0× |
+| Current model, tfjs-wasm | 4 | 437 ms | 3.2 s · 1,577 ch/s | 1.3× |
+| Nakdimon v1, onnxruntime-web | 1 | 319 ms | 1.8 s · 2,819 ch/s | 2.3× |
+| Nakdimon v1, onnxruntime-web | 2 | 201 ms | 1.0 s · 4,984 ch/s | 4.0× |
+| Nakdimon v1, onnxruntime-web | 4 | 142 ms | 0.6 s · 8,133 ch/s | 6.5× |
+| DictaBERT int8, onnxruntime-web | 1 | 4.6 s | 57 s · 88 ch/s | 0.07× (14× slower) |
+| DictaBERT int8, onnxruntime-web | 4 | 1.5 s | 20 s · 251 ch/s | 0.20× (5× slower) |
+
+Findings:
+- **Nakdimon v1 weights cost nothing in speed.** The architecture is identical.
+- **The runtime is the bigger lever, not the model.** The same BiLSTM on onnxruntime-web is 2.3×
+  faster single-threaded than tfjs, and 6.5× faster with 4 threads. tfjs threading adds only 1.3×.
+- **DictaBERT is 5× slower than the shipped extension at best,** and about 32× slower than Nakdimon v1
+  on ORT with 4 threads. Chunk size (150 vs 500 chars) and batching chunks made no difference
+  (250 / 253 / 236 ch/s). Expect about 1.5 s per paragraph, and about 80 s for a 20k-char page on 4 cores.
+  It scales roughly with core count: 1→4 threads gave 2.9×.
+- **Load time:** 0.4 s for tfjs, 0.7 s for ORT Nakdimon, and 2.2 s for DictaBERT from a warm cache,
+  not counting its 307 MB first download.
+- **Not measured:**
+  - WebGPU: there is no GPU here, and DictaBERT is the model that would gain most from it.
+  - Machines with more than 4 cores: threaded numbers would rise.
+
+Integration caveats (not verified in the extension itself):
+- Inference runs in the MV3 service worker today. A service worker has no `Worker` API, so **no
+  WASM threads can run there**, for any runtime.
+- Threads need an offscreen document made cross-origin isolated with the manifest keys
+  `cross_origin_embedder_policy` and `cross_origin_opener_policy`. The worker script must be a
+  `chrome-extension://` URL, not `blob:`, because the CSP forbids `blob:`.
+- Service workers also forbid dynamic `import()`. onnxruntime-web would need a bundled build
+  there, or simply the offscreen document.
+
+Revised plan:
+1. Swap in the Nakdimon v1 weights (+2.4 WOR, no change in speed).
+2. Move the BiLSTM from tfjs to onnxruntime-web, running `NakdimonV1.onnx` directly.
+   Single-threaded in the service worker it is 2.3× faster; in an offscreen document with
+   threads it is 6.5× faster. This also removes the weight-transplant step.
+3. DictaBERT as an opt-in mode only, in the same offscreen document. It is too slow to be the default.
