@@ -21,6 +21,7 @@ Sources: `github.com/elazarg/nakdimon` @ `66ec5b6`, corpus
 | Nakdimon v1 (2022 release) | 97.91 | 96.37 | 89.75 | 91.64 | 63.64 | 68.32 |
 | Nakdimon v2 (2026 release) | 97.75 | 96.06 | 88.75 | 90.76 | 59.53 | 64.59 |
 | **This extension** | 97.34 | 95.39 | **87.12** | **89.30** | 56.38 | 61.31 |
+| Extension + Nakdimon v1 weights (`scripts/transplant_nakdimon_v1.py`) | 97.87 | 96.30 | 89.54 | 91.50 | 63.32 | 68.13 |
 | Snopi | 91.29 | 85.84 | 76.45 | 78.91 | 50.90 | 52.88 |
 | Majority-vote dictionary baseline (MajMod) | 88.04 | 81.22 | 76.14 | 77.10 | 0.85 | 0.85 |
 
@@ -88,4 +89,4 @@ node scripts/benchmark_metrics.mjs nakdimon/tests/new hebrew_diacritized/modern 
 `nakdimon_train/metrics.py`. It reproduces the project's published golden
 metrics for Dicta, Morfix, Snopi, Nakdimon v1/v2 and both majority baselines
 **to 0.0000 pp on every metric**, so the extension's numbers are directly
-comparable. Raw numbers: `benchmark_results.json`.
+comparable. Raw numbers: `benchmark_results.json`. Alternative models: `MODELS.md`.
