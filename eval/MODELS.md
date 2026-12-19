@@ -55,14 +55,26 @@ How each model was run:
   That is far below every other system, with real errors, not a convention mismatch
   (שֶׁמֶּחַקְרוּ for שֶׁמֶּחְקָרוֹ). Small, but not usable.
 
-## Recommendation for the extension
+## Recommendation for the extension (offline only, no LLMs)
 
-1. **Default, offline:** ship the Nakdimon v1 weights now. It is a free +2.4 WOR at the same size and speed.
-2. **"Best quality" mode, online, opt-in:** use the live Nakdan API for +8 WOR over today,
-   with a clear notice that the text is sent to Dicta.
-   - Check Dicta's API terms for use in a published extension first.
-   - Keep the offline model as the fallback and for whole-page runs.
-3. **"Best quality offline," opt-in:** use DictaBERT as a one-time 307 MB download for selected text,
-   since it is slow in WASM. Pursue this if online use is unacceptable.
-4. **Longer term:** distill DictaBERT or Nakdan labels into the small BiLSTM to raise the
-   default without the size or the network.
+The extension stays fully offline. The live Nakdan API and LLMs are out of scope,
+which leaves two offline options:
+
+| | Nakdimon v1 weights | DictaBERT (int8) |
+|---|---|---|
+| words fully right | 89.5% | 93.4% |
+| unseen words | 63.3% | 73.4% |
+| homographs | 12/22 | 18/22 |
+| download | 10.6 MB (bundled) | 307 MB (one-time, on first use) |
+| browser speed, WASM 1 thread | ~1,300 ch/s | ~75 ch/s |
+| browser speed, WASM 4 threads | — | ~250 ch/s (500-char paragraph ≈ 2 s; 20k-char page ≈ 80 s) |
+| runtime | tfjs (existing) | onnxruntime-web (new); threads need the extension page cross-origin isolated |
+
+Plan:
+1. **Swap in the Nakdimon v1 weights.** It is a weight copy with no code changes: +2.4 WOR, same size and speed.
+2. **Add DictaBERT as an opt-in "accurate" mode,** downloaded once and cached. Run it in an
+   offscreen document with multi-threaded WASM. Use it for selected text, or
+   progressively: show the fast model's result instantly, then replace it with DictaBERT's,
+   paragraph by paragraph. WebGPU could make it much faster, but that is untested here.
+3. **Longer term, distill.** Label a large text corpus with DictaBERT and retrain the small
+   BiLSTM on it. The aim is to lift the 10 MB default toward DictaBERT's accuracy, with no download.
