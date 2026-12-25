@@ -91,18 +91,20 @@ const HEBREW_MARKS_RE = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7]/;
 const IGNORABLE_RE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
 const IGNORABLE_RE_G = new RegExp(IGNORABLE_RE.source, 'g');
 
-// Letters with their mark built in (שׁ, בּ, וֹ as one code point: U+FB1D-FB4E),
-// common in text copied from PDFs. Unicode's own normalization splits them
-// (they are composition exclusions, so even NFC does).
-const PRECOMPOSED_RE_G = /[\uFB1D\uFB1F\uFB2A-\uFB4E]/g;
+// Hebrew presentation forms, common in text copied from PDFs: letters with
+// their mark built in (שׁ, בּ, וֹ as one code point), wide justification letters
+// (U+FB21-FB28), the alternative ayin and the alef-lamed ligature (U+FB4F).
+// Not U+FB1E (a combining mark) or U+FB29 (a plus sign).
+const PRECOMPOSED_RE_G = /[\uFB1D\uFB1F-\uFB28\uFB2A-\uFB4F]/g;
 
 /**
- * Split precomposed letters into the plain letter plus its mark(s).
+ * Turn presentation forms into plain letters plus their mark(s). The output
+ * keeps the plain letters: the ligature needs two so each can carry its vowel.
  * @param {string} text
  * @returns {string}
  */
 function split_precomposed(text) {
-    return text.replace(PRECOMPOSED_RE_G, c => c.normalize('NFD'));
+    return text.replace(PRECOMPOSED_RE_G, c => c.normalize('NFKD'));
 }
 
 /**

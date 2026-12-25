@@ -20,7 +20,8 @@
   the model and kept in the text.
 - **Words with a geresh (ג׳ירפה, צ׳יפס) now get nikud**, the same as with an apostrophe.
 - **Text copied from PDFs works better.** Letters stored with a built-in dot
-  (שׁ, בּ as one character) used to be skipped and spoil the rest of the word.
+  (שׁ, בּ as one character), wide letters and the joined alef-lamed (ﭏ) used to be
+  skipped and spoil the rest of the word.
 - **Marks are written in Unicode's standard order** (vowel, then dagesh, then
   the shin/sin dot), so dotted text you copy compares and searches like the
   same text from anywhere else.

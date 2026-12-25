@@ -181,6 +181,13 @@ describe('end-to-end with the real model', () => {
         assert.equal(pdf, await diacritize(model, 'שלום לכולם, הבית גדול וטוב'));
     });
 
+    test('wide letters and the alef-lamed ligature are read as plain letters', async () => {
+        assert.equal(remove_niqqud('\uFB20\uFB21\uFB22\uFB23\uFB24\uFB25\uFB26\uFB27\uFB28\uFB4F'), 'עאדהכלםרתאל');
+        assert.equal(remove_niqqud('1 \uFB29 2'), '1 \uFB29 2', 'the alternative plus sign is untouched');
+        const pdf = await diacritize(model, '\uFB4F הי\uFB25דים בבי\uFB28 הספ\uFB27');
+        assert.equal(pdf, await diacritize(model, 'אל הילדים בבית הספר'));
+    });
+
     test('Hebrew geresh is read like an apostrophe', async () => {
         // separate calls: batched segments share row context
         const geresh = await diacritize(model, 'ג\u05F3ירפה גדולה בגן');

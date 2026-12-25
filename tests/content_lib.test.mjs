@@ -13,6 +13,8 @@ describe('hasHebrew', () => {
     });
     test('detects precomposed letters (PDF text)', () => {
         assert.ok(hasHebrew('\uFB2A\uFB31'));
+        assert.ok(hasHebrew('\uFB4F') && hasHebrew('\uFB28'), 'ligature and wide letters');
+        assert.ok(!hasHebrew('\uFB29'), 'the alternative plus sign is not a letter');
     });
     test('rejects Latin, digits, and niqqud-only text', () => {
         assert.ok(!hasHebrew('hello 123'));

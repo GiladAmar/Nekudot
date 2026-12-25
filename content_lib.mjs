@@ -3,8 +3,8 @@
 
 import {split_precomposed} from './text_encoding.mjs';
 
-// Plain letters, and letters with a built-in mark (PDF text: U+FB1D-FB4E).
-const HEBREW_RE = /[א-ת\uFB1D\uFB1F\uFB2A-\uFB4E]/;
+// Plain letters, and presentation forms (PDF text; see split_precomposed).
+const HEBREW_RE = /[א-ת\uFB1D\uFB1F-\uFB28\uFB2A-\uFB4F]/;
 
 function hasHebrew(text) {
     return HEBREW_RE.test(text);
