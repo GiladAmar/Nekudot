@@ -14,7 +14,7 @@ WAYS TO USE IT
 
 PRIVATE AND FAST
 • Everything runs on your device, using a neural network (ONNX Runtime Web, multi-threaded WebAssembly). Your text never leaves the browser — no server, no account, no tracking, and it works offline.
-• The extension loads only when you invoke it. It does not run in the background or touch pages you don't use it on.
+• The extension loads only when you invoke it, and frees its memory again a few minutes after you stop using it. It does not touch pages you don't use it on.
 • Running it again on the same page (say, after an infinite-scroll site loads more articles) processes only the new text, in a fraction of the time.
 
 The model is not perfect, but it performs really well — especially if you are learning Israeli (Sephardi) pronunciation, where kamatz and patach sound the same.

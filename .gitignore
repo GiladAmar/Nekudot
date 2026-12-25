@@ -9,3 +9,7 @@ tests/fixtures/*
 *.pem
 scripts/speed/bench.js
 .research/
+
+# store image scratch (see store_assets/src/README.md)
+store_assets/src/raw/
+store_assets/src/final/

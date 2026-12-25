@@ -3,9 +3,11 @@
 // Usage: node compose.mjs <html> <out.png> [w=1280] [h=800]
 import puppeteer from 'puppeteer';
 import sharp from 'sharp';
+import {resolve} from 'node:path';
 
-const [html, out, w = '1280', h = '800'] = process.argv.slice(2);
-const browser = await puppeteer.launch({headless: true, args: ['--font-render-hinting=none']});
+const [htmlArg, out, w = '1280', h = '800'] = process.argv.slice(2);
+const html = resolve(htmlArg);
+const browser = await puppeteer.launch({headless: true, args: ['--font-render-hinting=none', ...(process.env.CI ? ['--no-sandbox'] : [])]});
 const page = await browser.newPage();
 await page.setViewport({width: +w, height: +h, deviceScaleFactor: 2});
 await page.goto('file://' + html, {waitUntil: 'networkidle0', timeout: 60000});
