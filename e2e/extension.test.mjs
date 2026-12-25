@@ -8,7 +8,7 @@
 // Run with: npm run test:e2e
 import {test, describe, before, after} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile, writeFile, mkdtemp, cp} from 'node:fs/promises';
+import {readFile, writeFile, mkdtemp, cp, rename} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import os, {tmpdir} from 'node:os';
@@ -37,7 +37,7 @@ if (missing && process.env.CI)
     throw new Error(`e2e cannot run on CI: ${missing}`);
 
 describe('extension end-to-end in Chrome', {skip: missing}, () => {
-    let browser, server, sw, origin;
+    let browser, server, sw, origin, extDir;
 
     // -- shared Chrome-driving helpers -------------------------------------
 
@@ -135,7 +135,7 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         // The shipped extension has only activeTab (granted by a real user
         // gesture, which automation cannot produce), so the test copy gets
         // host_permissions for the local origin instead.
-        const extDir = await mkdtemp(join(tmpdir(), 'nekudot-e2e-'));
+        extDir = await mkdtemp(join(tmpdir(), 'nekudot-e2e-'));
         await cp(DIST, extDir, {recursive: true});
         const manifest = JSON.parse(await readFile(join(extDir, 'manifest.json'), 'utf8'));
         manifest.host_permissions = [`${origin}/*`];
@@ -526,6 +526,67 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         assert.ok(afterSecondSentence > afterFirstSentence,
             'the undotted rest of a partially-dotted node must still be processed');
         await page.close();
+    });
+
+    test('a page node made only of presentation forms (PDF text) is dotted', async () => {
+        // The content script's own Hebrew check decides what reaches the model,
+        // so the model-level tests alone cannot show that such text works.
+        const page = await openFixture(LIVE, 'pdf/');
+        const original = '\uFB2A\uFB31\uFB4A \uFB4F'; // shin, bet, tav with built-in dots; alef-lamed
+        await page.evaluate((text) => {
+            document.body.innerHTML = '<p id="pdf"></p>';
+            document.getElementById('pdf').textContent = text;
+        }, original);
+        await armRun(page);
+        await invokeOn(page);
+        const read = () => page.evaluate(() => document.getElementById('pdf').textContent);
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline && (await read()) === original)
+            await new Promise(r => setTimeout(r, 100));
+        const out = await read();
+        assert.match(out, /[\u05B0-\u05BB]/, 'must receive vowels');
+        assert.equal(out.replace(/[\u05B0-\u05C2]/g, ''), 'שבת אל');
+        // Remove nikud gives the page back its original characters
+        await invokeOn(page, 'content_undo.js');
+        assert.equal(await read(), original);
+        await page.close();
+    });
+
+    test('a model that fails to load reports an error, and the next use recovers', async () => {
+        // Inference runs in ORT's proxy worker, so a load failure has to cross
+        // worker, offscreen document and service worker; losing it on the way
+        // would leave the page waiting forever.
+        const model = join(extDir, 'model', 'nekudot.onnx');
+        const page = await browser.newPage();
+        /** Run the paste page once; resolves when it finishes, rejects if it hangs. */
+        const run = async () => {
+            await page.evaluate((text) => {
+                document.getElementById('input').value = text;
+                document.getElementById('run').click();
+            }, 'שלום לכולם');
+            await page.waitForFunction(() => !document.getElementById('run').disabled, {timeout: 30000});
+            return page.evaluate(() => ({
+                status: document.getElementById('status').textContent,
+                output: document.getElementById('output').value,
+            }));
+        };
+        try {
+            await page.goto(sw.url().replace('background.js', 'paste.html'));
+            await sw.evaluate(() => globalThis.__nekudotCloseOffscreen());
+            await rename(model, `${model}.away`);
+            try {
+                const failed = await run();
+                assert.match(failed.status, /^Failed: /, 'the failure must be shown');
+                assert.equal(failed.output, '');
+            } finally {
+                await rename(`${model}.away`, model);
+            }
+            const recovered = await run();
+            assert.equal(recovered.status, '');
+            assert.match(recovered.output, /[\u05B0-\u05BC]/, 'the failed load must not be remembered');
+        } finally {
+            await page.close();
+        }
     });
 
     test('the paste page stays responsive while a long text is processed', async () => {
