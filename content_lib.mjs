@@ -1,7 +1,10 @@
 // Pure helpers for the content script — kept DOM-free so they can be unit
 // tested in Node.
 
-const HEBREW_RE = /[א-ת]/;
+import {split_precomposed} from './text_encoding.mjs';
+
+// Plain letters, and letters with a built-in mark (PDF text: U+FB1D-FB4E).
+const HEBREW_RE = /[א-ת\uFB1D\uFB1F\uFB2A-\uFB4E]/;
 
 function hasHebrew(text) {
     return HEBREW_RE.test(text);
@@ -15,7 +18,7 @@ function hasHebrew(text) {
 // re-run on an infinite-scroll page process only the newly loaded content.
 // (To force re-dotting, use Remove nikud first.)
 function isMostlyDiacritized(text) {
-    const words = (text.match(/[\u05D0-\u05EA\u05B0-\u05C2]+/g) || [])
+    const words = (split_precomposed(text).match(/[\u05D0-\u05EA\u05B0-\u05C2]+/g) || [])
         .filter(w => (w.match(/[\u05D0-\u05EA]/g) || []).length >= 2);
     if (words.length === 0) return false;
     const dotted = words.filter(w => /[\u05B0-\u05BC\u05C1\u05C2]/.test(w)).length;

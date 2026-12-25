@@ -28,6 +28,9 @@ const THREADS = Math.max(1, Math.min(4, navigator.hardwareConcurrency || 1));
 // Without cross-origin isolation there is no SharedArrayBuffer, so ask for 1
 // thread outright rather than let ORT warn and fall back.
 ort.env.wasm.numThreads = crossOriginIsolated ? THREADS : 1;
+// Run the session in a worker. Extension pages share one main thread, so
+// inference on this one would freeze the paste page for the whole run.
+ort.env.wasm.proxy = true;
 
 /** Load the session and warm it once, so the first real request skips kernel setup. */
 async function loadModel() {

@@ -19,12 +19,15 @@
   hyphens, direction marks and zero-width joiners on web pages are ignored by
   the model and kept in the text.
 - **Words with a geresh (ג׳ירפה, צ׳יפס) now get nikud**, the same as with an apostrophe.
+- **Text copied from PDFs works better.** Letters stored with a built-in dot
+  (שׁ, בּ as one character) used to be skipped and spoil the rest of the word.
 - **Marks are written in Unicode's standard order** (vowel, then dagesh, then
   the shin/sin dot), so dotted text you copy compares and searches like the
   same text from anywhere else.
 
 ### Reliability
 
+- The paste page stays responsive while a long text is being processed.
 - If the hidden model page stops responding, it is replaced automatically
   instead of failing until the browser restarts.
 - First use from two tabs at once, and closing the model after a few idle

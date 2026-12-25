@@ -138,7 +138,10 @@ content script ──port 'nekudot'──▶ service worker (router/relay)
   model while the content script collects text. The session is created once,
   warmed once and reused. After 5 idle minutes the document asks the service
   worker to close it, which frees its memory. The next use pays about 0.3 s to reload.
-* **UI.** Inference never touches a page's main thread. Results stream back
+* **UI.** Inference never touches a page's main thread. The session runs in ORT's
+  proxy worker (`ort.env.wasm.proxy`): extension pages share one main thread, and
+  without it a 5k-char paste froze the paste page for 0.7 s (now about 55 ms, no
+  slower overall). Results stream back
   per chunk, as before.
 * **Cancellation.** If the tab closes or navigates, the content port
   disconnects, the relay disconnects the inference port, and the remaining work stops.

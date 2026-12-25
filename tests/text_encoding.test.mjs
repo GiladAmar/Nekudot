@@ -174,6 +174,13 @@ describe('end-to-end with the real model', () => {
         assert.equal(out, out.normalize('NFC'));
     });
 
+    test('precomposed letters (PDF text) are read as their plain letter', async () => {
+        // U+FB2A shin+dot, U+FB31 bet+dagesh, U+FB4B vav+holam: as unknown
+        // characters they got no marks and spoiled the rest of the word
+        const pdf = await diacritize(model, '\uFB2Aלום לכולם, ה\uFB31ית גדול וט\uFB4Bב');
+        assert.equal(pdf, await diacritize(model, 'שלום לכולם, הבית גדול וטוב'));
+    });
+
     test('Hebrew geresh is read like an apostrophe', async () => {
         // separate calls: batched segments share row context
         const geresh = await diacritize(model, 'ג\u05F3ירפה גדולה בגן');

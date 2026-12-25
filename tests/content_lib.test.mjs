@@ -11,6 +11,9 @@ describe('hasHebrew', () => {
         assert.ok(hasHebrew('שלום'));
         assert.ok(hasHebrew('abc שלום xyz'));
     });
+    test('detects precomposed letters (PDF text)', () => {
+        assert.ok(hasHebrew('\uFB2A\uFB31'));
+    });
     test('rejects Latin, digits, and niqqud-only text', () => {
         assert.ok(!hasHebrew('hello 123'));
         assert.ok(!hasHebrew('ְָֹ'));
@@ -24,6 +27,10 @@ describe('isMostlyDiacritized', () => {
     });
     test('fully dotted Hebrew is skipped', () => {
         assert.equal(isMostlyDiacritized('שָׁלוֹם עוֹלָם'), true);
+    });
+    test('marks built into precomposed letters count as marks', () => {
+        assert.equal(isMostlyDiacritized('\uFB2A\u05B8ל\uFB4Bם'), true);
+        assert.equal(isMostlyDiacritized('\uFB2Aלום לכולם וברוכים הבאים'), false);
     });
     test('lightly dotted learning text is still processed', () => {
         // one dotted word inside a long undotted sentence

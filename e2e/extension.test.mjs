@@ -527,4 +527,39 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
             'the undotted rest of a partially-dotted node must still be processed');
         await page.close();
     });
+
+    test('the paste page stays responsive while a long text is processed', async () => {
+        // Regression: extension pages share one main thread, so inference on the
+        // offscreen document's own thread froze the paste page for the whole run.
+        // A 50 ms heartbeat on the page measures the longest stall.
+        await sw.evaluate(() => globalThis.__nekudotEnsureModel()); // model load is not what we time
+        const page = await browser.newPage();
+        try {
+            await page.goto(sw.url().replace('background.js', 'paste.html'));
+            const {totalMs, stallMs, output} = await page.evaluate(async (text) => {
+                let last = performance.now(), stallMs = 0;
+                const beat = () => {
+                    const now = performance.now();
+                    stallMs = Math.max(stallMs, now - last);
+                    last = now;
+                };
+                const timer = setInterval(beat, 50);
+                document.getElementById('input').value = text;
+                const run = document.getElementById('run');
+                const t0 = performance.now();
+                run.click();
+                while (run.disabled && performance.now() - t0 < 60000)
+                    await new Promise(r => setTimeout(r, 50));
+                beat();
+                clearInterval(timer);
+                return {totalMs: performance.now() - t0, stallMs, output: document.getElementById('output').value};
+            }, 'הילד הלך לבית הספר בבוקר. '.repeat(1000));
+            console.log(`# paste page: ${Math.round(totalMs)}ms run, longest stall ${Math.round(stallMs)}ms`);
+            assert.match(output, /[\u05B0-\u05BC]/, 'the pasted text must be diacritized');
+            assert.ok(totalMs > 500, `test setup: run too short to judge (${totalMs}ms)`);
+            assert.ok(stallMs < totalMs / 3, `page froze for ${stallMs}ms of a ${totalMs}ms run`);
+        } finally {
+            await page.close();
+        }
+    });
 });
