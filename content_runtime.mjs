@@ -1,10 +1,28 @@
 // Shared DOM runtime for the content entry points (selection & whole-page).
-import {collectSegments} from './content_lib.mjs';
+import {collectSegments, foreignLanguage} from './content_lib.mjs';
+
+// Built-in elements that pages attach a shadow root to.
+const SHADOW_HOSTS = 'div,span,section,article,main,p';
+
+/**
+ * The shadow root of a web component, or null. Closed roots are readable
+ * through chrome.dom, which only content scripts have.
+ * @param {Element} el
+ * @returns {ShadowRoot|null}
+ */
+function shadowOf(el) {
+    if (el.shadowRoot) return el.shadowRoot;
+    const dom = globalThis.chrome && chrome.dom;
+    if (!dom || !dom.openOrClosedShadowRoot) return null;
+    if (!el.tagName.includes('-') && !el.matches(SHADOW_HOSTS)) return null;
+    return dom.openOrClosedShadowRoot(el) || null;
+}
 
 /**
  * Collect text nodes under root, optionally restricted to a Range, skipping
  * nodes whose text is never rendered (script/style/etc.) — a select-all
  * range can intersect Hebrew-containing JSON-LD, which must not be rewritten.
+ * Text inside web components (shadow roots) is included, in place.
  *
  * @param {Node} root
  * @param {Range|null} range
@@ -13,11 +31,13 @@ import {collectSegments} from './content_lib.mjs';
 function collectTextNodes(root, range = null) {
     const walker = document.createTreeWalker(
         root,
-        NodeFilter.SHOW_TEXT,
+        NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
         {
             acceptNode(node) {
                 if (range && !range.intersectsNode(node))
                     return NodeFilter.FILTER_REJECT;
+                if (node.nodeType === Node.ELEMENT_NODE)
+                    return shadowOf(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
                 // script/style: never rendered. option/select/textarea:
                 // rewriting their text nodes changes submitted form values.
                 if (node.parentElement && node.parentElement.closest('script,style,noscript,template,option,select,textarea'))
@@ -28,9 +48,47 @@ function collectTextNodes(root, range = null) {
     );
 
     const nodes = [];
-    for (let node = walker.nextNode(); node; node = walker.nextNode())
-        nodes.push(node);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        // A range cannot end inside a component it reaches into from outside,
+        // so a component in the selection is selected whole.
+        if (node.nodeType === Node.ELEMENT_NODE) {
+            for (const inner of collectTextNodes(shadowOf(node))) nodes.push(inner);
+        } else {
+            nodes.push(node);
+        }
+    }
     return nodes;
+}
+
+/**
+ * The live selection. For one made inside a web component the document only
+ * reports where the component is, so the component's own selection is used.
+ *
+ * NOTE: mirrored by the frame probe in background.js, which cannot import.
+ * @returns {Selection|null}
+ */
+function currentSelection() {
+    let selection = window.getSelection();
+    while (selection && selection.rangeCount > 0 && selection.anchorNode) {
+        const {anchorNode: node, anchorOffset} = selection;
+        const host = [node, node.childNodes[anchorOffset]]
+            .find(n => n && n.nodeType === Node.ELEMENT_NODE && shadowOf(n));
+        const inner = host && shadowOf(host).getSelection && shadowOf(host).getSelection();
+        if (!inner || inner.rangeCount === 0 || inner.getRangeAt(0).collapsed
+            || !shadowOf(host).contains(inner.anchorNode)) break;
+        selection = inner;
+    }
+    return selection;
+}
+
+/** Every input and textarea of the page, those in web components included. */
+function allFields(root = document) {
+    const fields = [...root.querySelectorAll('input, textarea')];
+    for (const el of root.querySelectorAll('*')) {
+        const shadow = shadowOf(el);
+        if (shadow) fields.push(...allFields(shadow));
+    }
+    return fields;
 }
 
 // Elements that take up room in a line of text without being text.
@@ -52,6 +110,10 @@ function makeGapBetween() {
         if (!styles.has(el)) styles.set(el, getComputedStyle(el));
         return styles.get(el);
     };
+    /** A large first letter that the rest of its word flows around. */
+    const isDropCap = (el, s) => s.float && s.float !== 'none'
+        && /^\s*\p{P}?\p{L}\p{M}*\s*$/u.test(el.textContent) && el.parentElement
+        && parseFloat(s.fontSize) >= 1.5 * parseFloat(styleOf(el.parentElement).fontSize);
     /** Whether the style sheet adds visible text at one end of `el`. */
     const drawsText = (el, pseudo) => /[^\s"']/.test(
         getComputedStyle(el, pseudo).content.replace(/^(none|normal)$/, ''));
@@ -59,6 +121,7 @@ function makeGapBetween() {
     const edge = (el, side) => {
         const s = styleOf(el);
         if (s.display === 'contents') return '';
+        if (side === 'End' && isDropCap(el, s)) return '';
         // Also covers floats, flex items and absolutely positioned elements,
         // which compute to a block-level display.
         if (s.display !== 'inline') return null;
@@ -71,6 +134,8 @@ function makeGapBetween() {
         return room > 0.25 * (parseFloat(s.fontSize) || 16) ? ' ' : '';
     };
     return (a, b) => {
+        // inside and outside a web component, or two different ones
+        if (a.getRootNode() !== b.getRootNode()) return null;
         let gap = '';
         /** Add one edge or element; true when it separates the nodes for good. */
         const add = g => {
@@ -81,7 +146,7 @@ function makeGapBetween() {
         for (let el = a.parentElement; el && !el.contains(b); el = el.parentElement)
             if (add(edge(el, 'End'))) return null;
         // Everything that starts between the two nodes, in document order.
-        const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+        const walker = document.createTreeWalker(a.getRootNode(), NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
             acceptNode: n => n.nodeType === Node.ELEMENT_NODE && n.matches(NOT_RENDERED)
                 ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
         });
@@ -110,7 +175,7 @@ function makeGapBetween() {
  * cannot import this module.
  */
 function scopedTextNodes() {
-    const selection = window.getSelection();
+    const selection = currentSelection();
     const range = selection && selection.rangeCount > 0 && !selection.getRangeAt(0).collapsed
         ? selection.getRangeAt(0)
         : null;
@@ -150,6 +215,16 @@ function getRegistry() {
     if (!window.__nekudotOriginals)
         window.__nekudotOriginals = new WeakMap();
     return window.__nekudotOriginals;
+}
+
+/**
+ * Whether `target` still reads exactly as this extension left it.
+ * @param {Node} target
+ * @param {string} text  its current text
+ */
+function isOurs(target, text) {
+    const record = getRegistry().get(target);
+    return Boolean(record) && record.written === text;
 }
 
 /**
@@ -275,7 +350,9 @@ function requestDiacritics(segments, pending, {onDone, onFail} = {}) {
 // operations on the whole field, e.g. Remove nikud after the selection
 // collapsed. (selectionStart throws for some input types, e.g. number.)
 function activeEditable(requireSelection = true) {
-    const el = document.activeElement;
+    let el = document.activeElement;
+    // focus inside a web component is reported as the component itself
+    for (let shadow; el && (shadow = shadowOf(el)) && shadow.activeElement;) el = shadow.activeElement;
     if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT'))
         return null;
     try {
@@ -305,7 +382,7 @@ function setEditableValue(el, value) {
 function runWholePage() {
     // document.body is null on SVG/XML documents and some subframes
     const nodes = document.body ? collectTextNodes(document.body) : [];
-    const {pending, segments, alreadyDotted} = collectSegments(nodes, null, makeGapBetween());
+    const {pending, segments, alreadyDotted} = collectSegments(nodes, null, makeGapBetween(), isOurs);
     if (segments.length === 0) {
         // injected into all frames: only the top frame reports, so a
         // Hebrew-free iframe doesn't toast over a page that was processed
@@ -315,10 +392,16 @@ function runWholePage() {
                 : 'Nekudot: no Hebrew text found on this page');
         return;
     }
+    const foreign = foreignLanguage(segments.map(s => s.text));
+    if (foreign) {
+        if (window === window.top)
+            showToast(`Nekudot: this page looks like ${foreign}, not Hebrew — to add nikud anyway, select the text first`);
+        return;
+    }
     requestDiacritics(segments, pending);
 }
 
 export {
-    collectTextNodes, makeGapBetween, scopedTextNodes, showToast, requestDiacritics,
+    collectTextNodes, makeGapBetween, allFields, isOurs, scopedTextNodes, showToast, requestDiacritics,
     getRegistry, applyWithRegistry, activeEditable, setEditableValue, runWholePage,
 };

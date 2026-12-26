@@ -1,6 +1,6 @@
 import {test, describe} from 'node:test';
 import assert from 'node:assert/strict';
-import {hasHebrew, isMostlyDiacritized, segmentRange, nodeSegment, collectSegments} from '../content_lib.mjs';
+import {hasHebrew, isMostlyDiacritized, foreignLanguage, segmentRange, nodeSegment, collectSegments} from '../content_lib.mjs';
 import {applyWithRegistry} from '../content_runtime.mjs';
 
 // content_runtime's registry hangs off `window`
@@ -212,9 +212,31 @@ describe('collectSegments gaps (text split over several nodes)', () => {
         const whole = collect(['הַ', 'קָּטָן'], ['']);
         assert.equal(whole.segments.length, 0);
         assert.equal(whole.alreadyDotted, 2);
-        // unmarked piece of a marked word: still that word
-        assert.equal(collect(['הַ', 'קטן'], ['']).segments.length, 0);
-        // the same letter as a word of its own is not
-        assert.equal(collect(['הַ', 'קטן'], [' ']).segments.at(-1).text, 'קטן');
+        // a word marked only in one piece is still to be completed...
+        assert.equal(collect(['הַ', 'קטן'], ['']).segments.at(-1).text, 'קטן');
+        // ...unless that is how this extension left it
+        const nodes = ['הַ', 'קטן'].map(textContent => ({textContent}));
+        assert.equal(collectSegments(nodes, null, () => '', () => true).segments.length, 0);
+    });
+});
+
+describe('text with only the odd mark', () => {
+    test('vowelled words are done; words with one helping mark are not', () => {
+        for (const word of ['שָׁלוֹם', 'טוֹב', 'גַּם', 'הוּא', 'הַיְּלָדִים', 'יְרוּשָׁלַיִם']) assert.equal(isMostlyDiacritized(word), true, word);
+        for (const word of ['הֲלכה', 'שׁלום', 'בּית ספר', 'מִצוות גדולות']) assert.equal(isMostlyDiacritized(word), false, word);
+    });
+    test('for text this extension wrote, one mark per word is enough', () => {
+        assert.equal(isMostlyDiacritized('הֲלכה', true), true);
+    });
+});
+
+describe('foreignLanguage', () => {
+    test('names a language the model does not know', () => {
+        assert.match(foreignLanguage(['די קינדער האָט געזאָגט און דער טאטע איז געקומען מיט דעם וואגן פון שטאט']), /Yiddish/);
+    });
+    test('leaves the real thing alone, foreign names included', () => {
+        assert.equal(foreignLanguage(['הילד הקטן קרא ספר מעניין בגן']), null);
+        assert.equal(foreignLanguage(['טקסט רגיל בעברית שאין בו שום מילה זרה, רק ספרים וילדים בגן']), null);
+        assert.equal(foreignLanguage([]), null);
     });
 });

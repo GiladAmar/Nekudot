@@ -116,12 +116,52 @@ function remove_niqqud(text) {
     return split_precomposed(text).replace(new RegExp(HEBREW_MARKS_RE.source, 'g'), '');
 }
 
+/**
+ * Bare text, plus the marks its author wrote on each character.
+ * @param {string} text
+ * @returns {{bare: string, own: string[]}}  own[i] holds the marks of bare[i]
+ */
+function separate_niqqud(text) {
+    let bare = '', letter = -1;
+    const own = [];
+    for (const c of split_precomposed(text).split('')) {
+        if (HEBREW_MARKS_RE.test(c)) {
+            if (letter >= 0) own[letter] += c;
+            continue;
+        }
+        if (!IGNORABLE_RE.test(c)) letter = own.length;
+        bare += c;
+        own.push('');
+    }
+    return {bare, own};
+}
+
+/**
+ * The marks for one letter: the author's, completed by the model's. A writer who
+ * marks one letter does it to rule out a misreading, so their mark wins.
+ * Returned in canonical (NFC) order: vowel (combining class 10-20), dagesh (21),
+ * shin/sin dot (24/25). Any other order renders the same but compares and
+ * searches as different text.
+ * @param {string} letter
+ * @param {string} own
+ * @param {{vowel: string, dagesh: string, sin: string}} model
+ * @returns {string}
+ */
+function merge_marks(letter, own, model) {
+    const pick = re => (own.match(re) || [''])[0];
+    const vowel = pick(/[\u05B0-\u05BB\u05C7]/), dagesh = pick(/\u05BC/), sin = pick(/[\u05C1\u05C2]/);
+    // On vav the marks are one vowel together (וֹ, וּ): never mix the two sources.
+    if (letter === 'ו' && (vowel || dagesh)) return vowel + dagesh;
+    return (vowel || model.vowel) + (dagesh || model.dagesh) + (sin || model.sin);
+}
+
 // Insert predicted marks into undotted text. The per-character head classes
 // (nq/dg/sn) are aligned to a stream of which this text, minus its ignorable
 // characters (IGNORABLE_RE), occupies [offset, offset + that length).
+// `own` holds the author's marks per character, which are kept.
 // Characters are preserved exactly — only combining marks are inserted — so
 // callers may substitute the result for the original text in place.
-function decode_chars(undotted_text, heads, charToToken, offset) {
+function decode_chars(undotted_text, own, heads, charToToken, offset) {
     let output = '';
     let k = offset; // position in the model stream (ignorables have none)
     for (let i = 0; i < undotted_text.length; i++) {
@@ -130,15 +170,11 @@ function decode_chars(undotted_text, heads, charToToken, offset) {
         if (IGNORABLE_RE.test(c)) continue;
         const t = charToToken[k++];
         if (HEBREW_LETTERS.includes(c)) {
-            // Canonical (NFC) order: vowel (combining class 10-20), then
-            // dagesh (21), then shin/sin dot (24/25). Any other order renders
-            // the same but compares and searches as different text.
-            if (can_niqqud(c))
-                output += niqqud_array[heads.niqqud[t]];
-            if (can_dagesh(c))
-                output += dagesh_array[heads.dagesh[t]];
-            if (can_sin(c))
-                output += sin_array[heads.sin[t]];
+            output += merge_marks(c, own[i], {
+                vowel: can_niqqud(c) ? niqqud_array[heads.niqqud[t]] : '',
+                dagesh: can_dagesh(c) ? dagesh_array[heads.dagesh[t]] : '',
+                sin: can_sin(c) ? sin_array[heads.sin[t]] : '',
+            });
         }
     }
     return output;
@@ -233,7 +269,8 @@ async function run_model(predict, rows) {
  * @returns {Promise<string[]>}
  */
 async function diacritize_batch(predict, texts, gaps = []) {
-    const undotted = texts.map(remove_niqqud);
+    const sources = texts.map(separate_niqqud);
+    const undotted = sources.map(s => s.bare);
     // What the model sees: no ignorable characters (decode_chars skips them).
     const seen = t => t.replace(IGNORABLE_RE_G, '');
     const visible = undotted.map(seen);
@@ -261,7 +298,7 @@ async function diacritize_batch(predict, texts, gaps = []) {
     let offset = 0;
     for (let i = 0; i < undotted.length; i++) {
         offset += between[i].length;
-        out.push(decode_chars(undotted[i], heads, charToToken, offset));
+        out.push(decode_chars(undotted[i], sources[i].own, heads, charToToken, offset));
         offset += visible[i].length;
     }
     return out;

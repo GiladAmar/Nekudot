@@ -291,3 +291,30 @@ describe('diacritize_batch gaps and chunkSegments', () => {
             [[90, 20, 20], [20]]);
     });
 });
+
+describe('marks the author wrote', () => {
+    let model;
+    before(async () => { model = await loadPredictor(); });
+    /** The marks on each letter. */
+    const byLetter = text => text.normalize('NFC').match(/[^\u0591-\u05BD\u05BF\u05C1\u05C2\u05C7][\u0591-\u05BD\u05BF\u05C1\u05C2\u05C7]*/g);
+
+    test('are all kept, and the model fills in the rest', async () => {
+        for (const [bare, written] of [['ספר', 'סַפָּר'], ['ספר', 'סֵפֶר'], ['הלכה', 'הֲלכה'], ['שמן', 'שָׁמן'], ['כתובה', 'כתוּבה']]) {
+            const out = await diacritize(model, written);
+            assert.equal(remove_niqqud(out), bare);
+            const source = byLetter(written);
+            byLetter(out).forEach((letter, i) => {
+                for (const mark of source[i].slice(1)) assert.ok(letter.includes(mark), `${written} became ${out}`);
+            });
+            assert.equal(out, out.normalize('NFC'));
+            assert.equal(await diacritize(model, out), out, 'running again changes nothing');
+        }
+    });
+    test('do not change the rest of the sentence', async () => {
+        const plain = (await diacritize(model, 'הילד הקטן קרא ספר מעניין בגן')).split(' ');
+        const words = 'הילד הקטן קרא ספר מעניין בגן'.split(' ');
+        const [first] = plain;
+        const out = (await diacritize(model, [first, ...words.slice(1)].join(' '))).split(' ');
+        assert.deepEqual(out, plain);
+    });
+});

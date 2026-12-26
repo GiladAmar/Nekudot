@@ -8,6 +8,15 @@
   With about one link per eight words, wrong words on the test sentences drop
   from 9.6% to 8.7%, the same as for text without links; with bold letters, from
   15.8% to 8.7%.
+- **Words with one mark are completed.** A short text with the odd mark (הֲלכה)
+  was skipped as already done. It now gets its missing marks, and marks the
+  author wrote are always kept.
+- **Text inside web components** is processed; it used to be reported as
+  "no Hebrew text". Large decorative first letters are read with their word.
+- **PDF tabs and Chrome's own pages**, where extensions cannot work, now open the
+  paste page. In a PDF, select text and right-click to send it there.
+- **Yiddish pages are recognized** and left alone instead of getting wrong
+  nikud. Select the text to add it anyway.
 
 ## Version 2.1.0 (unreleased)
 

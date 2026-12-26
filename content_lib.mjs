@@ -10,19 +10,61 @@ function hasHebrew(text) {
     return HEBREW_RE.test(text);
 }
 
-// Text that is already dotted needs no work — this extension dotted it on
-// a previous run, or the content came dotted. Judged per word (a Hebrew
-// word counts as dotted when it carries at least one mark) so that a
-// per-letter ratio can't misfire on short words or dagesh-dense spans:
-// learning texts where most words are bare are still processed. Lets a
-// re-run on an infinite-scroll page process only the newly loaded content.
-// (To force re-dotting, use Remove nikud first.)
-function isMostlyDiacritized(text) {
-    const words = (split_precomposed(text).match(/[\u05D0-\u05EA\u05B0-\u05C2]+/g) || [])
+/**
+ * Whether one word carries its vowels, rather than the odd mark a writer adds
+ * to prevent a misreading (הֲלכה): at least half of the letters that normally
+ * take a vowel have one. Not counted: letters that are often silent (אהוי) or
+ * final, and a word's last letter.
+ * @param {string} word
+ * @returns {boolean}
+ */
+function isVowelled(word) {
+    const letters = word.match(/[\u05D0-\u05EA][\u0591-\u05C7]*/g) || [];
+    let expected = 0, present = 0;
+    letters.forEach((letter, i) => {
+        if (/[אהוי\u05DA\u05DD\u05DF\u05E3\u05E5]/.test(letter[0]) || (i > 0 && i === letters.length - 1)) return;
+        expected++;
+        const vavVowel = letters[i + 1] && /^ו[\u05B9\u05BA\u05BC]/.test(letters[i + 1]);
+        if (/[\u05B0-\u05BB\u05C7]/.test(letter) || vavVowel) present++;
+    });
+    return expected === 0 ? /[\u05B0-\u05BC]/.test(word) : present / expected >= 0.5;
+}
+
+// Text that already has its nikud needs no work: this extension added it on
+// a previous run, or the content came with it. Judged per word, so learning
+// texts where most words are bare are still processed. Lets a re-run on an
+// infinite-scroll page process only the newly loaded content.
+//
+// Text with only the odd mark is not done: its other marks are still to be
+// added (the author's own are kept, see diacritize_batch). For text this
+// extension wrote itself (`ours`), one mark per word is enough: the model
+// leaves some letters bare, and a second run would not change that.
+/**
+ * @param {string} text
+ * @param {boolean} [ours]
+ * @returns {boolean}
+ */
+function isMostlyDiacritized(text, ours = false) {
+    const words = (split_precomposed(text).match(/[\u05D0-\u05EA\u0591-\u05BD\u05BF\u05C1-\u05C5\u05C7]+/g) || [])
         .filter(w => (w.match(/[\u05D0-\u05EA]/g) || []).length >= 2);
     if (words.length === 0) return false;
-    const dotted = words.filter(w => /[\u05B0-\u05BC\u05C1\u05C2]/.test(w)).length;
-    return dotted / words.length >= 0.75;
+    const done = words.filter(w => ours ? /[\u05B0-\u05BC\u05C1\u05C2]/.test(w) : isVowelled(w)).length;
+    return done / words.length >= 0.75;
+}
+
+// Common Yiddish words that Hebrew does not use.
+const YIDDISH_WORDS = new Set(['און', 'איז', 'דער', 'דאס', 'דאָס', 'פון', 'פֿון', 'מיט', 'נישט', 'ניט', 'זיך', 'האט', 'האָט', 'װאס', 'וואס']);
+
+/**
+ * The language of text written in Hebrew letters that is clearly not Hebrew,
+ * or null. The model knows only Hebrew and would give it confident nonsense.
+ * @param {string[]} texts
+ * @returns {string|null}
+ */
+function foreignLanguage(texts) {
+    const words = texts.join(' ').match(/[\u0591-\u05F2]+/g) || [];
+    const yiddish = words.filter(w => YIDDISH_WORDS.has(w));
+    return new Set(yiddish).size >= 3 && yiddish.length / words.length >= 0.04 ? 'Yiddish' : null;
 }
 
 // The part of one text node covered by a Range. Ranges are always ordered
@@ -94,7 +136,9 @@ function withWholeWords(parts, i) {
 // previous segment of the same block, or null when it starts a new one, so the
 // model can read a sentence whole although every node is still sent, written
 // and undone on its own.
-function collectSegments(nodes, range, gapBetween = () => null) {
+//
+// `isOurs(node, text)` says whether this extension wrote the node's text.
+function collectSegments(nodes, range, gapBetween = () => null, isOurs = () => false) {
     const parts = nodes.map((node, i) => ({
         node,
         text: node.textContent,
@@ -110,7 +154,7 @@ function collectSegments(nodes, range, gapBetween = () => null) {
     let gap = null; // text since the last segment of this block; null: none yet
     parts.forEach(({node, text, seg, sep}, i) => {
         gap = gap === null || sep === null ? null : gap + sep;
-        const skip = !seg || isMostlyDiacritized(withWholeWords(parts, i));
+        const skip = !seg || isMostlyDiacritized(withWholeWords(parts, i), isOurs(node, text));
         if (skip) {
             if (seg) alreadyDotted++;
             if (gap !== null) gap = (gap + text).slice(-MAX_GAP);
@@ -126,4 +170,4 @@ function collectSegments(nodes, range, gapBetween = () => null) {
     return {pending, segments, alreadyDotted};
 }
 
-export {hasHebrew, isMostlyDiacritized, segmentRange, nodeSegment, collectSegments};
+export {hasHebrew, isMostlyDiacritized, foreignLanguage, segmentRange, nodeSegment, collectSegments};

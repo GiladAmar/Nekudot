@@ -136,7 +136,7 @@ chrome.runtime.onMessage.addListener((msg) => {
 // input/textarea), then inject `file` into exactly the frames that have
 // one — or into the top frame alone (whole-page mode) when none does.
 // The entry files self-select their behavior from the frame's state.
-async function invoke(tab, file) {
+async function invoke(tab, file, selectionText = '') {
     if (!tab || tab.id === undefined) return;
     if (file === 'content.js')
         getModel(); // prefetch: load overlaps with text collection
@@ -149,9 +149,21 @@ async function invoke(tab, file) {
             // either changes, change both, or the router will inject
             // content.js into frames whose entry point then does nothing.
             func: () => {
-                const s = window.getSelection();
-                if (s && s.rangeCount > 0 && !s.getRangeAt(0).collapsed) return true;
-                const el = document.activeElement;
+                // Chrome's PDF viewer: the text is out of reach
+                if (document.contentType === 'application/pdf') return 'blocked';
+                const shadowOf = el => el.shadowRoot
+                    || (el instanceof HTMLElement && chrome.dom && chrome.dom.openOrClosedShadowRoot(el)) || null;
+                let s = window.getSelection();
+                while (s && s.rangeCount > 0 && s.anchorNode) {
+                    if (!s.getRangeAt(0).collapsed) return true;
+                    const host = [s.anchorNode, s.anchorNode.childNodes[s.anchorOffset]]
+                        .find(n => n && n.nodeType === 1 && shadowOf(n));
+                    const inner = host && shadowOf(host).getSelection && shadowOf(host).getSelection();
+                    if (!inner || !shadowOf(host).contains(inner.anchorNode)) break;
+                    s = inner;
+                }
+                let el = document.activeElement;
+                for (let r; el && (r = shadowOf(el)) && r.activeElement;) el = r.activeElement;
                 if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) {
                     try {
                         return el.selectionStart != null && el.selectionStart !== el.selectionEnd;
@@ -160,7 +172,11 @@ async function invoke(tab, file) {
                 return false;
             },
         });
-        const frameIds = probes.filter(p => p && p.result).map(p => p.frameId);
+        if (probes.some(p => p && p.frameId === 0 && p.result === 'blocked')) {
+            if (file === 'content.js') openPastePage(selectionText, true);
+            return;
+        }
+        const frameIds = probes.filter(p => p && p.result === true).map(p => p.frameId);
         const target = frameIds.length > 0
             ? {tabId: tab.id, frameIds}
             // no selection anywhere: whole-page mode in every reachable frame,
@@ -183,8 +199,32 @@ async function invoke(tab, file) {
         await chrome.scripting.executeScript({target, files: [file]});
     } catch (e) {
         console.warn('Nekudot: cannot run on this page', e);
+        if (file === 'content.js' && isBlocked(e)) openPastePage(selectionText, true);
     }
 }
+
+/** Whether Chrome refused because extensions may not touch the page at all. */
+function isBlocked(e) {
+    return /cannot access|cannot be scripted|error page/i.test(String(e && e.message));
+}
+
+let pasteText = ''; // text waiting for the paste page that is about to open
+/**
+ * Open the paste page, where any text can be processed.
+ * @param {string} [text]      put in the box and processed right away
+ * @param {boolean} [blocked]  explain that the current page is out of reach
+ */
+function openPastePage(text = '', blocked = false) {
+    pasteText = text;
+    chrome.tabs.create({url: chrome.runtime.getURL('paste.html') + (blocked ? '#blocked' : '')});
+}
+// Handed over in a message, not in the URL, which would end up in the history.
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || !(msg.type === 'nekudot-paste-text')) return false;
+    sendResponse(pasteText);
+    pasteText = '';
+    return false;
+});
 
 chrome.action.onClicked.addListener(tab => invoke(tab, 'content.js'));
 
@@ -238,12 +278,21 @@ async function invokeWholePage(tab) {
     if (!tab || tab.id === undefined) return;
     getModel(); // prefetch
     try {
+        const [{result: type}] = await chrome.scripting.executeScript({
+            target: {tabId: tab.id},
+            func: () => document.contentType,
+        });
+        if (type === 'application/pdf') {
+            openPastePage('', true);
+            return;
+        }
         await chrome.scripting.executeScript({
             target: {tabId: tab.id, allFrames: true},
             files: ['content_page.js'],
         });
     } catch (e) {
         console.warn('Nekudot: cannot run on this page', e);
+        if (isBlocked(e)) openPastePage('', true);
     }
 }
 
@@ -253,13 +302,13 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     else if (info.menuItemId === 'nekudot-page')
         invokeWholePage(tab);
     else if (info.menuItemId === 'nekudot-paste-page')
-        chrome.tabs.create({url: chrome.runtime.getURL('paste.html')});
+        openPastePage();
     else if (info.menuItemId === 'nekudot-rate')
         chrome.tabs.create({url: REVIEW_URL});
     else if (info.menuItemId === 'nekudot-github')
         chrome.tabs.create({url: REPO_URL});
     else
-        invoke(tab, 'content.js');
+        invoke(tab, 'content.js', info.selectionText);
 });
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
