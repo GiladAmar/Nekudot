@@ -25,7 +25,7 @@ pick `dist/`. Turn the store version off meanwhile, so that only one is running.
 - [ ] The shortcut works: Alt+Shift+N, or ⌥+Shift+N on a Mac.
 - [ ] It works inside a text box, such as a Gmail draft.
 - [ ] Right-click the toolbar icon: "Open paste page" works, and the "Rate" item opens this extension's review page.
-- [ ] **Copy text from a real Hebrew PDF into the paste page.** Some PDFs store the letters in reverse order; that is a known limit.
+- [ ] **PDF text:** follow `tests/pdf-kit/README.md` with the two PDFs in that folder, then try a Hebrew PDF of your own. Some PDFs store the letters in reverse order; that is a known limit.
 - [ ] Turn off Wi-Fi and run it again: it still works.
 - [ ] Leave it for 6 minutes, then use it again: it reloads and works.
 - [ ] No errors are listed for the extension on `chrome://extensions`.
