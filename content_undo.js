@@ -9,7 +9,7 @@
 // Scope decides which of our own changes are undone: the selection when
 // this frame has one, otherwise everything in the frame (including
 // input/textarea fields, whose entries a text-node walk cannot reach).
-import {scopedTextNodes, getRegistry, activeEditable, setEditableValue} from './content_runtime.mjs';
+import {scopedTextNodes, allFields, getRegistry, activeEditable, setEditableValue} from './content_runtime.mjs';
 
 function removeNekudot() {
     const registry = getRegistry();
@@ -39,7 +39,7 @@ function removeNekudot() {
     if (!range) {
         // Whole-frame: fields we dotted are element-keyed in the registry and
         // invisible to the text-node walk, so sweep them too.
-        for (const el of document.querySelectorAll('input, textarea'))
+        for (const el of allFields())
             restoreOurs(el, el.value, v => setEditableValue(el, v));
     }
 }

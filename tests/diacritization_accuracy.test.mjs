@@ -21,16 +21,17 @@
 //   WEAK  — the model gets these wrong today; run as `todo` so they document
 //           the reviewer's observation without failing CI, and flip to a
 //           visible pass if a better model ever fixes them.
-// An aggregate exact-match score over all cases is printed and floored, so a
-// broad accuracy regression fails loudly even if no single locked case does.
+// Each sentence is diacritized ALONE. The shipped int8 model picks its
+// activation scale per call, so a sentence's marks can change with whatever
+// else shares the batch; batching the cases together would let adding or
+// removing one case flip another. Broad regressions are caught by the corpus
+// floor in tests/testset_accuracy.test.mjs, not by these hand-picked words.
 
 import {test, describe, before} from 'node:test';
 import assert from 'node:assert/strict';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-backend-wasm';
-import {loadModelFromDisk} from '../scripts/model_loader.mjs';
+import {loadPredictor} from '../scripts/model_loader.mjs';
 import {diacritize_batch, remove_niqqud} from '../text_encoding.mjs';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,7 +50,6 @@ const GOOD = [
     {text: 'זה דבר חשוב מאוד עבורי', i: 1, gold: 'דָּבָר', gloss: 'thing'},
     {text: 'בית גדול עומד על הגבעה', i: 0, gold: 'בַּיִת', gloss: 'house'},
     {text: 'כל העולם במה אחת גדולה', i: 0, gold: 'כָּל', gloss: 'all-of (kamatz katan)'},
-    {text: 'אני אוכל תפוח כל בוקר', i: 1, gold: 'אוֹכֵל', gloss: 'eating (participle)'},
 ];
 
 // WEAK — the model currently picks the wrong reading in this context. These
@@ -61,6 +61,10 @@ const WEAK = [
     {text: 'נולד להם תינוק זכר בריא', i: 3, gold: 'זָכָר', gloss: 'male-noun (model: "remembered")'},
     {text: 'יש הרבה אוכל טעים במטבח', i: 2, gold: 'אוֹכֶל', gloss: 'food-noun (model: "eating")'},
     {text: 'הפרה החומה נותנת חלב טרי', i: 0, gold: 'הַפָּרָה', gloss: 'the cow — article dagesh (model: chataf)'},
+    // Was GOOD under the original weights; the Nakdimon v1 weights (+2.4 WOR,
+    // +7 WOR on unseen words over the 20k-word tests/new benchmark) say אוֹכַל.
+    // A deliberate trade, documented in eval/MODELS.md.
+    {text: 'אני אוכל תפוח כל בוקר', i: 1, gold: 'אוֹכֵל', gloss: 'eating participle (model: patach)'},
 ];
 
 // Combining-mark order out of the model is fixed by decode_chars (dagesh,
@@ -71,9 +75,7 @@ const norm = s => s.normalize('NFC');
 let model = null;
 async function getModel() {
     if (!model) {
-        assert.ok(await tf.setBackend('wasm'), 'wasm backend must initialize');
-        await tf.ready();
-        model = await loadModelFromDisk(join(repoRoot, 'model'));
+        model = await loadPredictor();
     }
     return model;
 }
@@ -95,9 +97,8 @@ describe('predicted niqqud — context-dependent homographs', () => {
 
     before(async () => {
         const m = await getModel();
-        const all = [...GOOD, ...WEAK];
-        const dotted = await diacritize_batch(tf, m, all.map(c => c.text));
-        all.forEach((c, k) => outputs.set(c.text, dotted[k]));
+        for (const c of [...GOOD, ...WEAK])
+            outputs.set(c.text, (await diacritize_batch(m, [c.text]))[0]); // one call each: see header
     });
 
     const targetWord = c => outputs.get(c.text).split(' ')[c.i];
@@ -127,17 +128,13 @@ describe('predicted niqqud — context-dependent homographs', () => {
         });
     }
 
-    // Aggregate: a broad accuracy drop should fail even if it doesn't land on
-    // a specific locked case. GOOD are all correct today (10/16 = 0.625), so
-    // floor at 0.5 to catch a real regression without being flaky.
-    test('overall exact-word accuracy stays above the floor', () => {
+    // Summary only (no floor: any GOOD miss already fails above, and the
+    // broad floor lives in tests/testset_accuracy.test.mjs).
+    test('homograph summary', () => {
         const all = [...GOOD, ...WEAK];
         const hits = all.filter(c => norm(targetWord(c)) === norm(c.gold));
-        const acc = hits.length / all.length;
-        const misses = all.filter(c => norm(targetWord(c)) !== norm(c.gold))
-            .map(c => `${c.gloss}: want ${c.gold}, got ${targetWord(c)}`);
-        console.log(`# homograph accuracy: ${hits.length}/${all.length} (${(acc * 100).toFixed(0)}%)`);
-        for (const m of misses) console.log(`#   miss — ${m}`);
-        assert.ok(acc >= 0.5, `homograph accuracy ${(acc * 100).toFixed(0)}% below 50% floor`);
+        console.log(`# homograph accuracy: ${hits.length}/${all.length} (${GOOD.length} locked GOOD)`);
+        for (const c of all.filter(c => !hits.includes(c)))
+            console.log(`#   miss — ${c.gloss}: want ${c.gold}, got ${targetWord(c)}`);
     });
 });
