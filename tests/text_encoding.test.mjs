@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {loadPredictor} from '../scripts/model_loader.mjs';
-import {normalize, split_to_rows, remove_niqqud, diacritize, diacritize_batch} from '../text_encoding.mjs';
+import {normalize, split_to_rows, remove_niqqud, diacritize, diacritize_batch, chunkSegments} from '../text_encoding.mjs';
 
 const MAXLEN = 90;
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -254,5 +254,40 @@ describe('end-to-end with the real model', () => {
         assert.equal(remove_niqqud(out), blob);
         assert.ok(/[\u05B0-\u05BC]/.test(out), 'the Hebrew part should still receive niqqud');
         console.log(`# mostly-latin blob (${blob.length} chars): ${ms.toFixed(0)}ms`);
+    });
+});
+
+describe('diacritize_batch gaps and chunkSegments', () => {
+    let model;
+    before(async () => { model = await loadPredictor(); });
+
+    test('joined pieces get the marks of the unsplit text', async () => {
+        const text = 'הילד הקטן קרא ספר מעניין בגן';
+        const [whole] = await diacritize_batch(model, [text]);
+        const cut = [0, 1, text.indexOf(' ') + 2, text.length - 2, text.length];
+        const pieces = cut.slice(1).map((end, i) => text.slice(cut[i], end));
+        const out = await diacritize_batch(model, pieces, pieces.map(() => ''));
+        assert.equal(out.length, pieces.length);
+        assert.equal(out.join(''), whole);
+        out.forEach((o, i) => assert.equal(remove_niqqud(o), pieces[i]));
+    });
+
+    test('a gap is read as context but never returned', async () => {
+        const [whole] = await diacritize_batch(model, ['הילד הקטן קרא ספר מעניין בגן']);
+        const words = 'הילד הקטן קרא ספר מעניין בגן'.split(' ');
+        // the middle words are the gap, already marked as on a second run
+        const gap = ` ${whole.split(' ').slice(1, -1).join(' ')} `;
+        const out = await diacritize_batch(model, [words[0], words.at(-1)], [null, gap]);
+        assert.deepEqual(out, [whole.split(' ')[0], whole.split(' ').at(-1)]);
+    });
+
+    test('chunks keep a block together, unless it alone is too long', () => {
+        const seg = (n, gap) => ({text: 'x'.repeat(n), gap});
+        const sizes = chunks => chunks.map(c => c.map(s => s.text.length));
+        assert.deepEqual(sizes(chunkSegments([seg(60, null), seg(30, null), seg(30, ''), seg(10, null)], 100, 100)),
+            [[60], [30, 30, 10]]);
+        // cut between words only
+        assert.deepEqual(sizes(chunkSegments([seg(90, null), seg(20, ''), seg(20, ''), seg(20, ' ')], 100, 100)),
+            [[90, 20, 20], [20]]);
     });
 });

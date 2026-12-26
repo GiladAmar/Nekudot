@@ -2,7 +2,7 @@
 // this file is injected into the frames that have a selection, or — when
 // no frame has one — into every reachable frame for whole-page mode.
 import {nodeSegment, isMostlyDiacritized, collectSegments} from './content_lib.mjs';
-import {scopedTextNodes, requestDiacritics, applyWithRegistry, activeEditable, setEditableValue, showToast, runWholePage} from './content_runtime.mjs';
+import {scopedTextNodes, makeGapBetween, requestDiacritics, applyWithRegistry, activeEditable, setEditableValue, showToast, runWholePage} from './content_runtime.mjs';
 
 // Selection inside an <input>/<textarea>: splice the diacritized text into
 // the element's value (DOM walking can't reach it).
@@ -64,7 +64,7 @@ function setNekudot() {
         return;
     }
 
-    const {pending, segments, alreadyDotted} = collectSegments(nodes, range);
+    const {pending, segments, alreadyDotted} = collectSegments(nodes, range, makeGapBetween());
     if (segments.length === 0) {
         showToast(alreadyDotted > 0
             ? 'Nekudot: this text already has nikud'

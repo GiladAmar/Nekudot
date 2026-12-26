@@ -27,6 +27,9 @@ const LIVE = FIXTURES.find(f => f !== 'regression-page.html') || FIXTURES[0];
 
 const MARKS = '\\u05B0-\\u05BC\\u05C1\\u05C2';
 
+// Source modules a test page may import, to check layout rules in real Chrome.
+const MODULES = ['content_runtime.mjs', 'content_lib.mjs', 'text_encoding.mjs'];
+
 const missing = FIXTURES.length === 0 ? 'fixtures missing — run `npm run fixtures`'
     : !existsSync(join(DIST, 'manifest.json')) ? 'dist missing — run `npm run build`'
     : false;
@@ -122,6 +125,10 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         // external references don't hit the network.
         server = createServer(async (req, res) => {
             const name = basename(new URL(req.url, 'http://x/').pathname);
+            if (MODULES.includes(name)) {
+                res.setHeader('content-type', 'text/javascript; charset=utf-8');
+                return res.end(await readFile(join(repoRoot, name)));
+            }
             if (!FIXTURES.includes(name)) {
                 res.statusCode = 404;
                 return res.end('not found');
@@ -549,6 +556,134 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         // Remove nikud gives the page back its original characters
         await invokeOn(page, 'content_undo.js');
         assert.equal(await read(), original);
+        await page.close();
+    });
+
+    // -- text split over several nodes, frames and text boxes ----------------
+
+    let blankSeq = 0;
+    /** A tab whose body is just `html`. */
+    async function openHtml(html) {
+        const page = await openFixture(`regression-page.html?html=${++blankSeq}`);
+        await page.evaluate(h => { document.body.innerHTML = h; }, html);
+        return page;
+    }
+    /** Run content.js on the tab and wait for it to finish. */
+    async function runOn(page) {
+        const before = await markCount(page);
+        await armRun(page);
+        await invokeOn(page);
+        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-nekudot-busy'));
+        // the run may not have started yet when nothing is marked
+        if (await markCount(page) === before) await new Promise(r => setTimeout(r, 1500));
+        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-nekudot-busy'));
+    }
+    const SENTENCE = 'הילד הקטן קרא ספר מעניין בגן';
+    const bodyText = page => page.evaluate(() => document.body.textContent);
+
+    test('formatting inside a word or sentence does not change the marks', async () => {
+        const plain = await openHtml(`<p>${SENTENCE}</p>`);
+        await runOn(plain);
+        const expected = await bodyText(plain);
+        assert.match(expected, new RegExp(`[${MARKS}]`));
+        await plain.close();
+
+        for (const html of [
+            '<p>הילד <b>ה</b>קטן קרא ספר מעניין בגן</p>',                            // a bold first letter
+            '<p>הילד ה<!-- react --><!-- -->קטן קרא ספר מעניין בגן</p>',             // comments between text nodes
+            '<p>הילד <a href="#"><i>הקטן</i></a> קרא ספר מעניין בגן</p>',              // a link in the sentence
+            '<p><span>הילד</span> <mark style="padding:0 2px">ה</mark>קטן קרא ספר מעניין בגן</p>', // search highlight
+        ]) {
+            const page = await openHtml(html);
+            const original = await page.evaluate(() => document.body.innerHTML);
+            await runOn(page);
+            assert.equal(await bodyText(page), expected, html);
+            // Running again must not touch the pieces: each is part of a marked word.
+            await runOn(page);
+            assert.equal(await bodyText(page), expected, `second run: ${html}`);
+            await invokeOn(page, 'content_undo.js');
+            assert.equal(await page.evaluate(() => document.body.innerHTML), original, `undo: ${html}`);
+            await page.close();
+        }
+    });
+
+    test('only text that runs on is joined, judged by the real layout', async () => {
+        const page = await openHtml('');
+        /** The gaps makeGapBetween reports between the text nodes of `html`. */
+        const gaps = html => page.evaluate(async (h) => {
+            const {makeGapBetween, collectTextNodes} = await import('/content_runtime.mjs');
+            document.body.innerHTML = h;
+            const nodes = collectTextNodes(document.body), gap = makeGapBetween();
+            return nodes.slice(1).map((n, i) => gap(nodes[i], n));
+        }, html);
+        const cases = [
+            ['<b>א</b>ב', ['']],
+            ['<a><i>א</i></a><b>ב</b>', ['']],
+            ['א<wbr>ב', ['']],
+            ['א<script>1</script>ב', ['']],
+            ['<span style="display:contents">א</span>ב', ['']],
+            ['א<img>ב', [' ']],
+            ['<a style="margin-inline-end:12px">א</a><a>ב</a>', [' ']],
+            ['<a style="padding:0 8px">א</a><a style="padding:0 8px">ב</a>', [' ']],
+            ['א<br>ב', [null]],
+            ['<p>א</p><p>ב</p>', [null]],
+            ['א<div></div>ב', [null]],
+            ['<table><tr><td>א</td><td>ב</td></tr></table>', [null]],
+            ['<div style="display:flex"><span>א</span><span>ב</span></div>', [null]],
+            ['<span style="float:right">א</span>ב', [null]],
+            ['<span style="position:absolute">א</span>ב', [null]],
+            ['<button>א</button><button>ב</button>', [null]],
+            ['<ruby>א<rt>ב</rt></ruby>', [null]],
+        ];
+        for (const [html, expected] of cases)
+            assert.deepEqual(await gaps(html), expected, html);
+        await page.close();
+    });
+
+    test('text in an embedded frame and in an editable area is processed and restored', async () => {
+        const page = await openHtml(`<div id="ed" contenteditable>${SENTENCE}</div>`);
+        await page.evaluate(async (src, text) => {
+            const frame = document.createElement('iframe');
+            const loaded = new Promise(r => { frame.onload = r; });
+            frame.src = src;
+            document.body.append(frame);
+            await loaded;
+            frame.contentDocument.body.innerHTML = `<p>${text}</p>`;
+        }, `${origin}/regression-page.html?frame`, SENTENCE);
+        const read = () => page.evaluate(() => [
+            document.getElementById('ed').textContent,
+            document.querySelector('iframe').contentDocument.body.textContent]);
+        await runOn(page);
+        const marked = new RegExp(`[${MARKS}]`);
+        await page.waitForFunction(m => new RegExp(m).test(
+            document.querySelector('iframe').contentDocument.body.textContent), {timeout: 15000}, `[${MARKS}]`);
+        for (const text of await read()) assert.match(text, marked);
+        await invokeOn(page, 'content_undo.js');
+        assert.deepEqual(await read(), [SENTENCE, SENTENCE]);
+        await page.close();
+    });
+
+    test('selected text in a text box is processed, and the page hears about it', async () => {
+        const page = await openHtml(`<p>${SENTENCE}</p><textarea id="box">${SENTENCE}</textarea>`);
+        await page.evaluate(() => {
+            const box = document.getElementById('box');
+            box.addEventListener('input', () => { box.dataset.heard = box.value; });
+            box.focus();
+            box.setSelectionRange(0, box.value.indexOf(' ')); // the first word only
+        });
+        await armRun(page);
+        await invokeOn(page);
+        await page.waitForFunction(() => document.getElementById('box').dataset.heard, {timeout: 15000});
+        const {value, heard, outside} = await page.evaluate(() => {
+            const box = document.getElementById('box');
+            return {value: box.value, heard: box.dataset.heard, outside: document.querySelector('p').textContent};
+        });
+        assert.equal(heard, value);
+        assert.match(value.split(' ')[0], new RegExp(`[${MARKS}]`));
+        assert.equal(value.slice(value.indexOf(' ')), SENTENCE.slice(SENTENCE.indexOf(' ')), 'the rest is untouched');
+        assert.equal(outside, SENTENCE);
+        await invokeOn(page, 'content_undo.js');
+        assert.equal(await page.evaluate(() => document.getElementById('box').value), SENTENCE);
         await page.close();
     });
 

@@ -11,7 +11,7 @@
 //    its memory.
 //
 // Protocol: background.js relays each content-script request over a port
-// named 'nekudot-infer': {type:'diacritize', segments:[{id,text}]} in, then
+// named 'nekudot-infer': {type:'diacritize', segments:[{id,text,gap}]} in, then
 // {type:'result', id, text}* and {type:'done'} | {type:'fatal', reason} out.
 // Unbundled on purpose: the build copies onnxruntime-web's WASM build to
 // dist/ort/, where it finds its glue, binary and thread-worker script beside
@@ -109,7 +109,7 @@ async function handleRequest(port, segments) {
         }
         try {
             for (const chunk of chunkSegments(segments)) {
-                const results = await diacritize_batch(predict, chunk.map(s => s.text));
+                const results = await diacritize_batch(predict, chunk.map(s => s.text), chunk.map(s => s.gap));
                 for (let j = 0; j < chunk.length; j++)
                     if (!post(port, {type: 'result', id: chunk[j].id, text: results[j]}))
                         return; // requester gone (tab closed/navigated): stop work

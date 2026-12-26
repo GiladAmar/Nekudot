@@ -1,5 +1,14 @@
 # What's new in Nekudot
 
+## Next version (unreleased)
+
+- **Right nikud for text with links and formatting.** A word split by bold,
+  colour or a link (הקטן with a bold ה) was read as separate words, and a sentence with
+  a link in it as separate sentences. Both are now read whole.
+  With about one link per eight words, wrong words on the test sentences drop
+  from 9.6% to 8.7%, the same as for text without links; with bold letters, from
+  15.8% to 8.7%.
+
 ## Version 2.1.0 (unreleased)
 
 ### Faster

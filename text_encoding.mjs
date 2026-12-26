@@ -216,23 +216,29 @@ async function run_model(predict, rows) {
 }
 
 // Diacritize several text segments with one shared row stream. Segments are
-// joined with single spaces before row-splitting, so many short segments
+// joined with single spaces (or with their gap, see below) before row-splitting, so many short segments
 // (one per DOM text node on a news page) share rows instead of each padding
 // its own — on a real homepage this cuts predicted rows roughly 3x.
 // The non-padding tokens of the joined stream are exactly `joined + ' '`
 // (split_to_rows re-emits every consumed delimiter), so segment i's
-// characters live at [sum(len_j + 1 for j < i), ... + len_i) of the
+// characters follow those of the segments and separators before it in the
 // filtered stream. Returns one dotted string per input segment, in order.
 /**
  * @param {Predictor} predict
  * @param {string[]} texts
+ * @param {(string|null|undefined)[]} [gaps]  gaps[i] is the text between
+ *        texts[i - 1] and texts[i] when they belong to one block of text ('' when
+ *        a word runs on from one into the other). The model reads it as context;
+ *        it is not part of the results. Without one, the texts are unrelated.
  * @returns {Promise<string[]>}
  */
-async function diacritize_batch(predict, texts) {
+async function diacritize_batch(predict, texts, gaps = []) {
     const undotted = texts.map(remove_niqqud);
     // What the model sees: no ignorable characters (decode_chars skips them).
-    const visible = undotted.map(t => t.replace(IGNORABLE_RE_G, ''));
-    const joined = visible.map(t => t.replace(/./gms, normalize)).join(' ');
+    const seen = t => t.replace(IGNORABLE_RE_G, '');
+    const visible = undotted.map(seen);
+    const between = texts.map((_, i) => i === 0 ? '' : gaps[i] == null ? ' ' : seen(remove_niqqud(gaps[i])));
+    const joined = visible.map((t, i) => (between[i] + t).replace(/./gms, normalize)).join('');
     const rows = split_to_rows(joined, MAXLEN);
     const heads = await run_model(predict, rows);
 
@@ -254,8 +260,9 @@ async function diacritize_batch(predict, texts) {
     const out = [];
     let offset = 0;
     for (let i = 0; i < undotted.length; i++) {
+        offset += between[i].length;
         out.push(decode_chars(undotted[i], heads, charToToken, offset));
-        offset += visible[i].length + 1; // +1 for the joining space
+        offset += visible[i].length;
     }
     return out;
 }
@@ -270,19 +277,46 @@ async function diacritize(predict, text) {
 // one) would otherwise slip past a per-segment cap and rebuild the memory
 // blowup this all exists to fix. A chunk always holds at least one segment,
 // so an oversized segment still goes through alone rather than being lost.
+// Segments of one block of text stay together, so the model reads them whole.
 const CHARS_PER_CHUNK = 4000;
+
+/** Whether the text can be cut before `next` without cutting a word. */
+function cutsBetweenWords(previous, next) {
+    return /\s$/.test(previous.text) || /\s/.test(next.gap) || /^\s/.test(next.text);
+}
+
+/**
+ * Group consecutive segments that belong to one block of text (see `gap` in
+ * content_lib.mjs). A block longer than maxChars is cut between words.
+ * @template {{text: string, gap?: string|null}} T
+ * @param {T[]} segments
+ * @param {number} maxChars
+ * @returns {{segments: T[], chars: number}[]}
+ */
+function groupRuns(segments, maxChars) {
+    const runs = [];
+    let run = null;
+    for (const segment of segments) {
+        const continues = run && segment.gap != null
+            && !(run.chars >= maxChars && cutsBetweenWords(run.segments.at(-1), segment));
+        if (!continues) runs.push(run = {segments: [], chars: 0});
+        run.segments.push(segment);
+        run.chars += segment.text.length;
+    }
+    return runs;
+}
 
 function chunkSegments(segments, charsPerChunk = CHARS_PER_CHUNK) {
     const chunks = [];
     let chunk = [], chars = 0;
-    for (const segment of segments) {
-        if (chunk.length > 0 && chars + segment.text.length > charsPerChunk) {
+    for (const run of groupRuns(segments, charsPerChunk)) {
+        if (chunk.length > 0 && chars + run.chars > charsPerChunk) {
             chunks.push(chunk);
             chunk = [];
             chars = 0;
         }
-        chunk.push(segment);
-        chars += segment.text.length;
+        chunk.push(...run.segments);
+        chars += run.chars;
     }
     if (chunk.length > 0) chunks.push(chunk);
     return chunks;

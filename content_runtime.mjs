@@ -33,6 +33,67 @@ function collectTextNodes(root, range = null) {
     return nodes;
 }
 
+// Elements that take up room in a line of text without being text.
+const REPLACED = 'img,picture,svg,canvas,video,audio,iframe,object,embed,input,math';
+// Never rendered, so they do not interrupt the text around them.
+const NOT_RENDERED = 'script,style,noscript,template';
+
+/**
+ * Build the `gapBetween` function for collectSegments: how two text nodes,
+ * consecutive in the document, relate on the rendered page.
+ *   ''    the same run of text; a word split by formatting continues
+ *   ' '   the same line, but visibly apart (an image, or a clear margin)
+ *   null  separate blocks: a paragraph, table cell, list item, line break...
+ * @returns {(a: Text, b: Text) => (string|null)}
+ */
+function makeGapBetween() {
+    const styles = new Map(); // element -> its computed style, for this run only
+    const styleOf = el => {
+        if (!styles.has(el)) styles.set(el, getComputedStyle(el));
+        return styles.get(el);
+    };
+    /** The gap that crossing one edge ('Start', 'End') of `el` adds. */
+    const edge = (el, side) => {
+        const s = styleOf(el);
+        if (s.display === 'contents') return '';
+        // Also covers floats, flex items and absolutely positioned elements,
+        // which compute to a block-level display.
+        if (s.display !== 'inline') return null;
+        const room = ['margin', 'border', 'padding'].reduce((sum, box) =>
+            sum + (parseFloat(s[`${box}Inline${side}${box === 'border' ? 'Width' : ''}`]) || 0), 0);
+        // About the width of a space: a menu's links, not a highlighted word.
+        return room > 0.25 * (parseFloat(s.fontSize) || 16) ? ' ' : '';
+    };
+    return (a, b) => {
+        let gap = '';
+        /** Add one edge or element; true when it separates the nodes for good. */
+        const add = g => {
+            if (g === null) return true;
+            gap = gap || g;
+            return false;
+        };
+        for (let el = a.parentElement; el && !el.contains(b); el = el.parentElement)
+            if (add(edge(el, 'End'))) return null;
+        // Everything that starts between the two nodes, in document order.
+        const walker = document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+            acceptNode: n => n.nodeType === Node.ELEMENT_NODE && n.matches(NOT_RENDERED)
+                ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+        });
+        walker.currentNode = a;
+        for (let n = walker.nextNode(); n && n !== b; n = walker.nextNode()) {
+            if (n.nodeType !== Node.ELEMENT_NODE) continue;
+            if (n.tagName === 'BR' || n.tagName === 'HR') return null;
+            if (n.matches(REPLACED)) {
+                gap = ' ';
+                continue;
+            }
+            if (add(edge(n, 'Start'))) return null;
+            if (!n.contains(b) && add(edge(n, 'End'))) return null;
+        }
+        return gap;
+    };
+}
+
 /**
  * The text nodes this invocation should operate on: the current selection's
  * nodes when this frame has one, otherwise the whole page.
@@ -238,7 +299,7 @@ function setEditableValue(el, value) {
 function runWholePage() {
     // document.body is null on SVG/XML documents and some subframes
     const nodes = document.body ? collectTextNodes(document.body) : [];
-    const {pending, segments, alreadyDotted} = collectSegments(nodes, null);
+    const {pending, segments, alreadyDotted} = collectSegments(nodes, null, makeGapBetween());
     if (segments.length === 0) {
         // injected into all frames: only the top frame reports, so a
         // Hebrew-free iframe doesn't toast over a page that was processed
@@ -252,6 +313,6 @@ function runWholePage() {
 }
 
 export {
-    collectTextNodes, scopedTextNodes, showToast, requestDiacritics,
+    collectTextNodes, makeGapBetween, scopedTextNodes, showToast, requestDiacritics,
     getRegistry, applyWithRegistry, activeEditable, setEditableValue, runWholePage,
 };
