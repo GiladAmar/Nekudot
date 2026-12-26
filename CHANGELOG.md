@@ -1,23 +1,5 @@
 # What's new in Nekudot
 
-## Next version (unreleased)
-
-- **Right nikud for text with links and formatting.** A word split by bold,
-  colour or a link (הקטן with a bold ה) was read as separate words, and a sentence with
-  a link in it as separate sentences. Both are now read whole.
-  With about one link per eight words, wrong words on the test sentences drop
-  from 9.6% to 8.7%, the same as for text without links; with bold letters, from
-  15.8% to 8.7%.
-- **Words with one mark are completed.** A short text with the odd mark (הֲלכה)
-  was skipped as already done. It now gets its missing marks, and marks the
-  author wrote are always kept.
-- **Text inside web components** is processed; it used to be reported as
-  "no Hebrew text". Large decorative first letters are read with their word.
-- **PDF tabs and Chrome's own pages**, where extensions cannot work, now open the
-  paste page. In a PDF, select text and right-click to send it there.
-- **Yiddish pages are recognized** and left alone instead of getting wrong
-  nikud. Select the text to add it anyway.
-
 ## Version 2.1.0 (unreleased)
 
 ### Faster
@@ -43,6 +25,24 @@
 - **Marks are written in Unicode's standard order** (vowel, then dagesh, then
   the shin/sin dot), so dotted text you copy compares and searches like the
   same text from anywhere else.
+
+### Real web pages
+
+- **Right nikud for text with links and formatting.** A word split by bold,
+  colour or a link (הקטן with a bold ה) was read as separate words, and a sentence with
+  a link in it as separate sentences. Both are now read whole.
+  With about one link per eight words, wrong words on the test sentences drop
+  from 9.6% to 8.7%, the same as for text without links; with bold letters, from
+  15.8% to 8.7%.
+- **Words with one mark are completed.** A short text with the odd mark (הֲלכה)
+  was skipped as already done. It now gets its missing marks, and marks the
+  author wrote are always kept.
+- **Text inside web components** is processed; it used to be reported as
+  "no Hebrew text". Large decorative first letters are read with their word.
+- **PDF tabs and Chrome's own pages**, where extensions cannot work, now open the
+  paste page. In a PDF, select text and right-click to send it there.
+- **Yiddish pages are recognized** and left alone instead of getting wrong
+  nikud. Select the text to add it anyway.
 
 ### Reliability
 
