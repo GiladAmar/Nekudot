@@ -43,7 +43,7 @@ for (const {name: fixtureName} of FIXTURES) {
             global.document = dom.window.document;
             global.NodeFilter = dom.window.NodeFilter;
             global.Node = dom.window.Node;
-            global.getComputedStyle = dom.window.getComputedStyle;
+            global.getComputedStyle = el => dom.window.getComputedStyle(el); // jsdom has no pseudo-elements
         });
 
         // These globals are shared state: without teardown, running suites

@@ -52,6 +52,9 @@ function makeGapBetween() {
         if (!styles.has(el)) styles.set(el, getComputedStyle(el));
         return styles.get(el);
     };
+    /** Whether the style sheet adds visible text at one end of `el`. */
+    const drawsText = (el, pseudo) => /[^\s"']/.test(
+        getComputedStyle(el, pseudo).content.replace(/^(none|normal)$/, ''));
     /** The gap that crossing one edge ('Start', 'End') of `el` adds. */
     const edge = (el, side) => {
         const s = styleOf(el);
@@ -61,6 +64,9 @@ function makeGapBetween() {
         if (s.display !== 'inline') return null;
         const room = ['margin', 'border', 'padding'].reduce((sum, box) =>
             sum + (parseFloat(s[`${box}Inline${side}${box === 'border' ? 'Width' : ''}`]) || 0), 0);
+        // List items are separate even when laid out in one line, and a divider
+        // may exist only in the style sheet (a menu's "·" or "|").
+        if (el.tagName === 'LI' || drawsText(el, side === 'Start' ? '::before' : '::after')) return ' ';
         // About the width of a space: a menu's links, not a highlighted word.
         return room > 0.25 * (parseFloat(s.fontSize) || 16) ? ' ' : '';
     };
