@@ -13,8 +13,8 @@ WAYS TO USE IT
 • Google Docs or Word Online? Pages like these can't be edited by extensions, so Nekudot includes a paste page: right-click the toolbar icon → "Open paste page", then paste, click, and copy the dotted text back.
 
 PRIVATE AND FAST
-• Everything runs on your device, using a neural network (TensorFlow.js with a WebAssembly engine). Your text never leaves the browser — no server, no account, no tracking, and it works offline.
-• The extension loads only when you invoke it. It does not run in the background or touch pages you don't use it on.
+• Everything runs on your device, using a neural network (ONNX Runtime Web, multi-threaded WebAssembly). Your text never leaves the browser — no server, no account, no tracking, and it works offline.
+• The extension loads only when you invoke it, and frees its memory again a few minutes after you stop using it. It does not touch pages you don't use it on.
 • Running it again on the same page (say, after an infinite-scroll site loads more articles) processes only the new text, in a fraction of the time.
 
 The model is not perfect, but it performs really well — especially if you are learning Israeli (Sephardi) pronunciation, where kamatz and patach sound the same.
@@ -23,7 +23,7 @@ KNOWN ISSUES
 • "I don't see the Nekudot icon in my toolbar" — Chrome sometimes hides newly installed extensions. Click the puzzle-piece icon at the top right and pin Nekudot to the toolbar.
 • Google Docs and Word Online can't be edited in place (that's a Chrome limitation, not a Nekudot one) — use the built-in paste page instead.
 
-Nekudot is free, always will be, and open source: github.com/GiladAmar/Nekudot. If you're curious how a Chrome extension runs a neural network with TensorFlow.js, take a peek.
+Nekudot is free, always will be, and open source: github.com/GiladAmar/Nekudot. If you're curious how a Chrome extension runs a neural network with ONNX Runtime Web, take a peek.
 
 Enjoying it? Please leave a ⭐ rating and a quick review — it's the single biggest thing you can do to help other Hebrew learners find Nekudot.
 

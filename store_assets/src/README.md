@@ -8,13 +8,13 @@ work without re-discovering it.
 ## What's in the parent folder
 
 - `store-description.txt` — Chrome Web Store listing description (plain text,
-  no markdown). Feature claims come from CHANGELOG.md v1.3; the measured
-  numbers (~0.8 s first marks, ~6 s / 8,700 marks for the ynet homepage,
-  12 MB install) come from the e2e benchmarks recorded there. Update these if
-  performance changes.
+  no markdown). Feature claims come from CHANGELOG.md. The numbers on
+  screenshot 5 were measured on 2026-12-25 in the real extension (headless
+  Chromium, 4 cores): first marks 0.3–0.7 s, 8,281 marks in 0.8–1.5 s
+  including a cold model load, 7.9 MB zip. Update them if performance changes.
 - `screenshot-1..5.png` — 1280×800, 24-bit PNG, **no alpha** (store rejects
   alpha in screenshots; icons may keep alpha).
-  1. Hero: real ynet main headline before/after (navy brand background)
+  1. Hero: a neutral news headline before/after (navy brand background)
   2. Whole-page mode: Hebrew Wikipedia "עברית" before/after + magnifier lens
   3. Invocation methods over the dotted ynet page (menu, keycaps, icon callout)
   4. Paste page with real dotted output + 1-2-3 steps
@@ -25,6 +25,20 @@ work without re-discovering it.
   under 5 MB). Produced by `demo.mjs`; see the pipeline note below.
 - `icons/aleph_{16,32,48,128,512}.png` — the extension/store icon.
   Adopt in the extension with `cp store_assets/icons/aleph_{16,32,48,128}.png images/`.
+
+## Quick rebuild of screenshots 1, 4 and 5 (offline)
+
+These need no live site. From the repo root, after `npm run build`:
+
+```
+npm i --no-save sharp
+node store_assets/src/capture-offline.mjs
+for n in 1 4 5; do node store_assets/src/compose.mjs store_assets/src/shot$n.html store_assets/screenshot-$n.png; done
+```
+
+It prints the dotted text it captured: proofread it. Screenshots 2 and 3 and the
+demo are real Wikipedia captures made with v2.0 (its output there is nearly the
+same as v2.1's) and need the live-site scripts described below.
 
 ## How the pipeline works (three stages)
 

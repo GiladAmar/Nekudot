@@ -2,16 +2,16 @@
 // opens locally served snapshots of real news homepages, simulates Ctrl+A,
 // invokes the extension exactly like the toolbar click does, then inspects
 // the FINAL page HTML: every Hebrew-bearing element type must have received
-// niqqud. Reports the active tfjs backend and end-to-end timing.
+// niqqud. Reports the offscreen inference status (threads, isolation) and timing.
 //
 // Prereqs: `npm run build` (dist/) and `npm run fixtures` (page snapshots).
 // Run with: npm run test:e2e
 import {test, describe, before, after} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile, writeFile, mkdtemp, cp} from 'node:fs/promises';
+import {readFile, writeFile, mkdtemp, cp, rename} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {createServer} from 'node:http';
-import {tmpdir} from 'node:os';
+import os, {tmpdir} from 'node:os';
 import {join, dirname, basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import puppeteer from 'puppeteer';
@@ -27,6 +27,9 @@ const LIVE = FIXTURES.find(f => f !== 'regression-page.html') || FIXTURES[0];
 
 const MARKS = '\\u05B0-\\u05BC\\u05C1\\u05C2';
 
+// Source modules a test page may import, to check layout rules in real Chrome.
+const MODULES = ['content_runtime.mjs', 'content_lib.mjs', 'text_encoding.mjs'];
+
 const missing = FIXTURES.length === 0 ? 'fixtures missing — run `npm run fixtures`'
     : !existsSync(join(DIST, 'manifest.json')) ? 'dist missing — run `npm run build`'
     : false;
@@ -37,16 +40,18 @@ if (missing && process.env.CI)
     throw new Error(`e2e cannot run on CI: ${missing}`);
 
 describe('extension end-to-end in Chrome', {skip: missing}, () => {
-    let browser, server, sw, origin;
+    let browser, server, sw, origin, extDir;
 
     // -- shared Chrome-driving helpers -------------------------------------
 
-    async function openFixture(fixture) {
+    // `dir` serves the same fixture under a distinct URL (the server keys on the
+    // basename), so two tabs of one fixture can be told apart by tabs.query.
+    async function openFixture(fixture, dir = '') {
         const page = await browser.newPage();
         await page.setRequestInterception(true);
         page.on('request', req =>
             req.url().startsWith(origin) ? req.continue() : req.abort());
-        await page.goto(`${origin}/${fixture}`, {waitUntil: 'domcontentloaded', timeout: 30000});
+        await page.goto(`${origin}/${dir}${fixture}`, {waitUntil: 'domcontentloaded', timeout: 30000});
         return page;
     }
 
@@ -120,6 +125,10 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         // external references don't hit the network.
         server = createServer(async (req, res) => {
             const name = basename(new URL(req.url, 'http://x/').pathname);
+            if (MODULES.includes(name)) {
+                res.setHeader('content-type', 'text/javascript; charset=utf-8');
+                return res.end(await readFile(join(repoRoot, name)));
+            }
             if (!FIXTURES.includes(name)) {
                 res.statusCode = 404;
                 return res.end('not found');
@@ -133,18 +142,27 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         // The shipped extension has only activeTab (granted by a real user
         // gesture, which automation cannot produce), so the test copy gets
         // host_permissions for the local origin instead.
-        const extDir = await mkdtemp(join(tmpdir(), 'nekudot-e2e-'));
+        extDir = await mkdtemp(join(tmpdir(), 'nekudot-e2e-'));
         await cp(DIST, extDir, {recursive: true});
         const manifest = JSON.parse(await readFile(join(extDir, 'manifest.json'), 'utf8'));
         manifest.host_permissions = [`${origin}/*`];
         await writeFile(join(extDir, 'manifest.json'), JSON.stringify(manifest));
 
+        // OLD_CHROME=1: for Chrome < 132, where plain --headless is the old
+        // headless mode that cannot load extensions; ask for the new one.
+        // (Puppeteer 25 could not attach to a Chromium 109 build at all; a
+        // Playwright probe could, which is how the WORKERS-reason limit in
+        // tests/manifest.test.mjs was found.)
+        const oldChrome = Boolean(process.env.OLD_CHROME);
         browser = await puppeteer.launch({
-            headless: true,
+            headless: !oldChrome,
+            // optional: point at an installed Chrome/Chromium instead of puppeteer's download
+            ...(process.env.CHROME_PATH ? {executablePath: process.env.CHROME_PATH} : {}),
             args: [
                 `--disable-extensions-except=${extDir}`,
                 `--load-extension=${extDir}`,
                 ...(process.env.CI ? ['--no-sandbox'] : []),
+                ...(oldChrome ? ['--headless=new'] : []),
             ],
         });
 
@@ -159,13 +177,116 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         if (server) server.close();
     });
 
-    test('service worker initializes the wasm backend and loads the model', async () => {
-        const ready = await sw.evaluate(() => globalThis.__nekudotEnsureModel());
-        assert.equal(ready, true, 'model must load and warm up');
-        const backend = await sw.evaluate(() => globalThis.__nekudotBackend);
-        console.log(`# backend in real Chrome service worker: ${backend}`);
-        assert.equal(backend, 'wasm',
-            'wasm must initialize in the MV3 service worker (regression: Worker is not defined)');
+    test('offscreen document loads the model with multi-threaded WASM', async () => {
+        const status = await sw.evaluate(() => globalThis.__nekudotEnsureModel());
+        console.log(`# offscreen inference: ${JSON.stringify(status)}`);
+        assert.equal(status.ready, true, `model must load and warm up (${status.error})`);
+        assert.equal(status.isolated, true,
+            'extension pages must be cross-origin isolated (manifest COOP/COEP), or WASM runs single-threaded');
+        assert.ok(status.threads >= Math.min(2, os.cpus().length), `expected a thread pool, got ${status.threads}`);
+    });
+
+    // Regression: getContexts can list the offscreen document before its script
+    // has registered listeners, so a request racing the document's creation (first
+    // use after install or after the idle close) found no receiver and failed with
+    // "inference stopped unexpectedly". Two tabs at once also raced createDocument.
+    test('first use while the offscreen document is still being created (two tabs at once)', async () => {
+        const pages = [await openFixture(LIVE, 'a/'), await openFixture(LIVE, 'b/')];
+        for (const page of pages) {
+            await selectAll(page);
+            await armRun(page);
+        }
+        await sw.evaluate(() => globalThis.__nekudotCloseOffscreen());
+        const t0 = performance.now();
+        // no awaiting in between: both requests hit the creation window
+        await Promise.all(pages.map(page => invokeOn(page)));
+        const results = await Promise.all(pages.map(page => waitForStable(page, 0, t0)));
+        for (const [i, {count}] of results.entries())
+            assert.ok(count > 500, `tab ${i} must be fully dotted when its request races document creation (got ${count})`);
+        console.log(`# cold race: ${results.map(r => r.count).join(' + ')} marks, ` +
+            `${(Math.max(...results.map(r => r.totalMs)) / 1000).toFixed(1)}s including model load`);
+        await Promise.all(pages.map(page => page.close()));
+    });
+
+    // Regression: a document that exists but never answers (its script failed to
+    // load, or it was half torn down) failed every request until a browser restart.
+    // A page with no listeners stands in for it in the single offscreen slot.
+    test('an offscreen document that never answers is replaced', async () => {
+        await sw.evaluate(async () => {
+            await globalThis.__nekudotCloseOffscreen();
+            await chrome.offscreen.createDocument({
+                url: 'paste.html', reasons: ['WORKERS'], justification: 'e2e: stand-in for a dead document',
+            });
+        });
+        const page = await openFixture(LIVE, 'dead/');
+        await selectAll(page);
+        await armRun(page);
+        const t0 = performance.now();
+        await invokeOn(page);
+        const {count} = await waitForStable(page, 0, t0);
+        assert.ok(count > 500, `a silent document must be replaced, not fail the request (got ${count})`);
+        const status = await sw.evaluate(() => globalThis.__nekudotEnsureModel());
+        assert.ok(status && status.ready, 'the replacement document has the model loaded');
+        await page.close();
+    });
+
+    // background.js copes without chrome.runtime.getContexts (defensive: the
+    // manifest minimum, 116, has it). Remove it so the fallback runs for real:
+    // every request then tries createDocument and must treat "only a single
+    // offscreen document" as "it exists".
+    test('works without chrome.runtime.getContexts (fallback path)', async () => {
+        const removed = await sw.evaluate(async () => {
+            globalThis.__savedGetContexts = chrome.runtime.getContexts;
+            Object.defineProperty(chrome.runtime, 'getContexts', {value: undefined, configurable: true, writable: true});
+            await globalThis.__nekudotCloseOffscreen();
+            return chrome.runtime.getContexts === undefined;
+        });
+        assert.ok(removed, 'test setup: getContexts must really be gone');
+        try {
+            for (const dir of ['old1/', 'old2/']) { // 1st creates the document, 2nd finds it existing
+                const page = await openFixture(LIVE, dir);
+                await selectAll(page);
+                await armRun(page);
+                const t0 = performance.now();
+                await invokeOn(page);
+                const {count} = await waitForStable(page, 0, t0);
+                assert.ok(count > 500, `run in ${dir} must be fully dotted without getContexts (got ${count})`);
+                await page.close();
+            }
+        } finally {
+            await sw.evaluate(() => Object.defineProperty(chrome.runtime, 'getContexts',
+                {value: globalThis.__savedGetContexts, configurable: true, writable: true}));
+        }
+    });
+
+    // Regression: the offscreen document's idle message used to close it
+    // unconditionally, killing a request that was mid-run (rollback + error toast).
+    test('an idle close requested mid-run is deferred, not applied', async () => {
+        const page = await openFixture(LIVE);
+        // ~30x the fixture's text: many 4000-char chunks, so the run streams
+        // results for a while and "mid-run" is a wide, observable window.
+        await page.evaluate(() => {
+            const html = document.body.innerHTML;
+            document.body.innerHTML = Array(30).fill(html).join('');
+        });
+        await selectAll(page);
+        await armRun(page);
+        await sw.evaluate(() => globalThis.__nekudotEnsureModel());
+        const t0 = performance.now();
+        await invokeOn(page);
+        // Wait until results are streaming in while the run is still busy...
+        let midRun = false;
+        for (let i = 0; i < 400 && !midRun; i++) {
+            midRun = await page.evaluate(() => document.documentElement.hasAttribute('data-nekudot-busy')) &&
+                (await markCount(page)) > 0;
+            if (!midRun) await new Promise(r => setTimeout(r, 10));
+        }
+        assert.ok(midRun, 'test setup: never observed the run mid-flight');
+        // ...then fire the idle-timeout close path.
+        await sw.evaluate(() => globalThis.__nekudotIdleClose());
+        const {count} = await waitForStable(page, 0, t0);
+        assert.ok(count > 10000, `the run must complete despite the idle close (got ${count} marks)`);
+        await page.close();
     });
 
     for (const fixture of FIXTURES) {
@@ -285,9 +406,13 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         assert.ok(newDivMarks > 10, 'the scrolled-in content must receive niqqud');
         assert.equal(incremental.count - first.count, newDivMarks,
             'a re-run must add marks only inside the newly loaded content');
-        assert.ok(incremental.totalMs < first.totalMs / 2,
-            `incremental run (${incremental.totalMs.toFixed(0)}ms) should be far faster ` +
-            `than the full run (${first.totalMs.toFixed(0)}ms)`);
+        // Timing is only observable when the full run spans several 250 ms polls;
+        // with the threaded model a full fixture run often finishes inside one
+        // poll. The mark-count equality above is the real "no reprocessing" check.
+        if (first.totalMs > 1500)
+            assert.ok(incremental.totalMs < first.totalMs / 2,
+                `incremental run (${incremental.totalMs.toFixed(0)}ms) should be far faster ` +
+                `than the full run (${first.totalMs.toFixed(0)}ms)`);
         console.log(`# incremental re-run: full page ${(first.totalMs / 1000).toFixed(1)}s, ` +
             `new-content-only ${(incremental.totalMs / 1000).toFixed(1)}s (+${newDivMarks} marks)`);
         await page.close();
@@ -408,5 +533,351 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         assert.ok(afterSecondSentence > afterFirstSentence,
             'the undotted rest of a partially-dotted node must still be processed');
         await page.close();
+    });
+
+    test('a page node made only of presentation forms (PDF text) is dotted', async () => {
+        // The content script's own Hebrew check decides what reaches the model,
+        // so the model-level tests alone cannot show that such text works.
+        const page = await openFixture(LIVE, 'pdf/');
+        const original = '\uFB2A\uFB31\uFB4A \uFB4F'; // shin, bet, tav with built-in dots; alef-lamed
+        await page.evaluate((text) => {
+            document.body.innerHTML = '<p id="pdf"></p>';
+            document.getElementById('pdf').textContent = text;
+        }, original);
+        await armRun(page);
+        await invokeOn(page);
+        const read = () => page.evaluate(() => document.getElementById('pdf').textContent);
+        const deadline = Date.now() + 10000;
+        while (Date.now() < deadline && (await read()) === original)
+            await new Promise(r => setTimeout(r, 100));
+        const out = await read();
+        assert.match(out, /[\u05B0-\u05BB]/, 'must receive vowels');
+        assert.equal(out.replace(/[\u05B0-\u05C2]/g, ''), 'שבת אל');
+        // Remove nikud gives the page back its original characters
+        await invokeOn(page, 'content_undo.js');
+        assert.equal(await read(), original);
+        await page.close();
+    });
+
+    // -- text split over several nodes, frames and text boxes ----------------
+
+    let blankSeq = 0;
+    /** A tab whose body is just `html`. */
+    async function openHtml(html) {
+        const page = await openFixture(`regression-page.html?html=${++blankSeq}`);
+        await page.evaluate(h => { document.body.innerHTML = h; }, html);
+        return page;
+    }
+    /** Run content.js on the tab and wait for it to finish. */
+    async function runOn(page) {
+        const before = await markCount(page);
+        await armRun(page);
+        await invokeOn(page);
+        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-nekudot-busy'));
+        // the run may not have started yet when nothing is marked
+        if (await markCount(page) === before) await new Promise(r => setTimeout(r, 1500));
+        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-nekudot-busy'));
+    }
+    const SENTENCE = 'הילד הקטן קרא ספר מעניין בגן';
+    const bodyText = page => page.evaluate(() => document.body.textContent);
+
+    test('formatting inside a word or sentence does not change the marks', async () => {
+        const plain = await openHtml(`<p>${SENTENCE}</p>`);
+        await runOn(plain);
+        const expected = await bodyText(plain);
+        assert.match(expected, new RegExp(`[${MARKS}]`));
+        await plain.close();
+
+        for (const html of [
+            '<p style="font-size:16px"><span style="float:right;font-size:48px">ה</span>ילד הקטן קרא ספר מעניין בגן</p>', // a drop cap
+            '<p>הילד <b>ה</b>קטן קרא ספר מעניין בגן</p>',                            // a bold first letter
+            '<p>הילד ה<!-- react --><!-- -->קטן קרא ספר מעניין בגן</p>',             // comments between text nodes
+            '<p>הילד <a href="#"><i>הקטן</i></a> קרא ספר מעניין בגן</p>',              // a link in the sentence
+            '<p><span>הילד</span> <mark style="padding:0 2px">ה</mark>קטן קרא ספר מעניין בגן</p>', // search highlight
+        ]) {
+            const page = await openHtml(html);
+            const original = await page.evaluate(() => document.body.innerHTML);
+            await runOn(page);
+            assert.equal(await bodyText(page), expected, html);
+            // Running again must not touch the pieces: each is part of a marked word.
+            await runOn(page);
+            assert.equal(await bodyText(page), expected, `second run: ${html}`);
+            await invokeOn(page, 'content_undo.js');
+            assert.equal(await page.evaluate(() => document.body.innerHTML), original, `undo: ${html}`);
+            await page.close();
+        }
+    });
+
+    test('only text that runs on is joined, judged by the real layout', async () => {
+        const page = await openHtml('');
+        /** The gaps makeGapBetween reports between the text nodes of `html`. */
+        const gaps = html => page.evaluate(async (h) => {
+            const {makeGapBetween, collectTextNodes} = await import('/content_runtime.mjs');
+            document.body.innerHTML = h;
+            const nodes = collectTextNodes(document.body), gap = makeGapBetween();
+            return nodes.slice(1).map((n, i) => gap(nodes[i], n));
+        }, html);
+        const cases = [
+            ['<b>א</b>ב', ['']],
+            ['<a><i>א</i></a><b>ב</b>', ['']],
+            ['א<wbr>ב', ['']],
+            ['א<script>1</script>ב', ['']],
+            ['<span style="display:contents">א</span>ב', ['']],
+            ['א<img>ב', [' ']],
+            ['<a style="margin-inline-end:12px">א</a><a>ב</a>', [' ']],
+            ['<a style="padding:0 8px">א</a><a style="padding:0 8px">ב</a>', [' ']],
+            ['<ul><li style="display:inline">א</li><li style="display:inline">ב</li></ul>', [' ']],
+            ['<style>.d::after{content:"·"}</style><a class="d">א</a><a>ב</a>', [' ']],
+            ['<style>.e::after{content:""}</style><a class="e">א</a><a>ב</a>', ['']],
+            ['א<br>ב', [null]],
+            ['<p>א</p><p>ב</p>', [null]],
+            ['א<div></div>ב', [null]],
+            ['<table><tr><td>א</td><td>ב</td></tr></table>', [null]],
+            ['<div style="display:flex"><span>א</span><span>ב</span></div>', [null]],
+            ['<span style="float:right">א</span>ב', [null]],
+            ['<p style="font-size:16px"><span style="float:right;font-size:48px">א</span>ב</p>', ['']],
+            ['<p style="font-size:16px"><span style="float:right">א</span>ב</p>', [null]],
+            ['<span style="position:absolute">א</span>ב', [null]],
+            ['<button>א</button><button>ב</button>', [null]],
+            ['<ruby>א<rt>ב</rt></ruby>', [null]],
+        ];
+        for (const [html, expected] of cases)
+            assert.deepEqual(await gaps(html), expected, html);
+        await page.close();
+    });
+
+    test('text in an embedded frame and in an editable area is processed and restored', async () => {
+        const page = await openHtml(`<div id="ed" contenteditable>${SENTENCE}</div>`);
+        await page.evaluate(async (src, text) => {
+            const frame = document.createElement('iframe');
+            const loaded = new Promise(r => { frame.onload = r; });
+            frame.src = src;
+            document.body.append(frame);
+            await loaded;
+            frame.contentDocument.body.innerHTML = `<p>${text}</p>`;
+        }, `${origin}/regression-page.html?frame`, SENTENCE);
+        const read = () => page.evaluate(() => [
+            document.getElementById('ed').textContent,
+            document.querySelector('iframe').contentDocument.body.textContent]);
+        await runOn(page);
+        const marked = new RegExp(`[${MARKS}]`);
+        await page.waitForFunction(m => new RegExp(m).test(
+            document.querySelector('iframe').contentDocument.body.textContent), {timeout: 15000}, `[${MARKS}]`);
+        for (const text of await read()) assert.match(text, marked);
+        await invokeOn(page, 'content_undo.js');
+        assert.deepEqual(await read(), [SENTENCE, SENTENCE]);
+        await page.close();
+    });
+
+    test('selected text in a text box is processed, and the page hears about it', async () => {
+        const page = await openHtml(`<p>${SENTENCE}</p><textarea id="box">${SENTENCE}</textarea>`);
+        await page.evaluate(() => {
+            const box = document.getElementById('box');
+            box.addEventListener('input', () => { box.dataset.heard = box.value; });
+            box.focus();
+            box.setSelectionRange(0, box.value.indexOf(' ')); // the first word only
+        });
+        await armRun(page);
+        await invokeOn(page);
+        await page.waitForFunction(() => document.getElementById('box').dataset.heard, {timeout: 15000});
+        const {value, heard, outside} = await page.evaluate(() => {
+            const box = document.getElementById('box');
+            return {value: box.value, heard: box.dataset.heard, outside: document.querySelector('p').textContent};
+        });
+        assert.equal(heard, value);
+        assert.match(value.split(' ')[0], new RegExp(`[${MARKS}]`));
+        assert.equal(value.slice(value.indexOf(' ')), SENTENCE.slice(SENTENCE.indexOf(' ')), 'the rest is untouched');
+        assert.equal(outside, SENTENCE);
+        await invokeOn(page, 'content_undo.js');
+        assert.equal(await page.evaluate(() => document.getElementById('box').value), SENTENCE);
+        await page.close();
+    });
+
+    test('text inside web components is processed and restored, closed ones too', async () => {
+        const page = await openHtml('<p id="out">הילד הקטן קרא ספר מעניין בגן</p><x-open></x-open><x-closed></x-closed>');
+        await page.evaluate(text => {
+            window.roots = ['open', 'closed'].map(mode => {
+                const root = document.querySelector(`x-${mode}`).attachShadow({mode});
+                root.innerHTML = `<p>${text}</p><input value="${text}">`;
+                return root;
+            });
+        }, SENTENCE);
+        const read = () => page.evaluate(() => window.roots.map(r => r.querySelector('p').textContent));
+        const marked = new RegExp(`[${MARKS}]`);
+        await runOn(page);
+        for (const text of await read()) assert.match(text, marked);
+        await invokeOn(page, 'content_undo.js');
+        assert.deepEqual(await read(), [SENTENCE, SENTENCE]);
+
+        // A selection inside the component stays inside it.
+        await page.evaluate(() => {
+            const p = window.roots[0].querySelector('p'), range = document.createRange();
+            range.selectNodeContents(p);
+            const selection = window.roots[0].getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+        });
+        await runOn(page);
+        const [open, closed] = await read();
+        assert.match(open, marked);
+        assert.equal(closed, SENTENCE);
+        assert.equal(await page.evaluate(() => document.getElementById('out').textContent), SENTENCE);
+
+        // So does a selection in a text box in it, and Remove finds the box again.
+        await page.evaluate(() => { getSelection().removeAllRanges(); window.roots[1].querySelector('input').select(); });
+        await runOn(page);
+        const box = () => page.evaluate(() => window.roots[1].querySelector('input').value);
+        await page.waitForFunction(t => window.roots[1].querySelector('input').value !== t, {timeout: 10000}, SENTENCE);
+        assert.match(await box(), marked);
+        await page.evaluate(() => { window.roots[1].querySelector('input').blur(); getSelection().removeAllRanges(); });
+        await invokeOn(page, 'content_undo.js');
+        assert.equal(await box(), SENTENCE);
+        await page.close();
+    });
+
+    test('a word with one mark gets the others, and running again changes nothing', async () => {
+        const page = await openHtml('<p><a href="#">הֲלכה</a></p>');
+        await runOn(page);
+        const once = await bodyText(page);
+        const count = t => (t.match(new RegExp(`[${MARKS}]`, 'g')) || []).length;
+        assert.ok(count(once) > count('הֲלכה'), once);
+        await runOn(page);
+        assert.equal(await bodyText(page), once);
+        await invokeOn(page, 'content_undo.js');
+        assert.equal(await bodyText(page), 'הֲלכה');
+        await page.close();
+    });
+
+    test('text the page changes during a run is never overwritten', async () => {
+        const page = await openHtml(`<p>${SENTENCE}</p>`.repeat(400));
+        await page.evaluate(() => {
+            // Edit the last paragraph as soon as the run begins, and drop another.
+            new MutationObserver((_, observer) => {
+                observer.disconnect();
+                const all = document.querySelectorAll('p');
+                all[399].textContent = 'edited';
+                all[398].remove();
+            }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-nekudot-busy']});
+        });
+        await runOn(page);
+        const {last, first, count} = await page.evaluate(() => {
+            const all = [...document.querySelectorAll('p')].map(p => p.textContent);
+            return {last: all.at(-1), first: all[0], count: all.length};
+        });
+        assert.equal(last, 'edited');
+        assert.equal(count, 399);
+        assert.match(first, new RegExp(`[${MARKS}]`));
+        await page.close();
+    });
+
+    test('a page in another language is left alone, unless its text is selected', async () => {
+        const page = await openHtml('<p>די קינדער האָט געזאָגט און דער טאטע איז געקומען מיט דעם וואגן פון שטאט</p>');
+        await invokeOn(page);
+        await page.waitForFunction(() => /Yiddish/.test(document.getElementById('__nekudot-toast')?.textContent), {timeout: 10000});
+        assert.equal(await page.evaluate(() => document.querySelector('p').textContent), 'די קינדער האָט געזאָגט און דער טאטע איז געקומען מיט דעם וואגן פון שטאט');
+        await selectAll(page);
+        await runOn(page);
+        assert.match(await page.evaluate(() => document.querySelector('p').textContent), new RegExp(`[${MARKS}]`));
+        await page.close();
+    });
+
+    test('where extensions cannot run, the paste page opens and says why', async () => {
+        const tab = await browser.newPage();
+        await tab.goto('chrome://version/');
+        for (const [text, expected] of [['', ''], [SENTENCE, SENTENCE]]) {
+            await tab.bringToFront();
+            const opened = browser.waitForTarget(t => t.url().includes('paste.html'), {timeout: 10000});
+            await sw.evaluate(async (selected) => {
+                const [active] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
+                await globalThis.__nekudotInvoke(active, 'content.js', selected);
+            }, text);
+            const paste = await (await opened).page();
+            await paste.waitForFunction(v => document.getElementById('input')?.value === v
+                && !document.getElementById('notice').hidden, {timeout: 10000}, expected);
+            // handed-over text is processed right away
+            if (text) await paste.waitForFunction(m => new RegExp(m).test(document.getElementById('output').value),
+                {timeout: 15000}, `[${MARKS}]`);
+            await paste.close();
+        }
+        // Remove has nothing to undo there, so it opens nothing.
+        await tab.bringToFront();
+        await sw.evaluate(async () => {
+            const [active] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
+            await globalThis.__nekudotInvoke(active, 'content_undo.js');
+        });
+        assert.ok(!browser.targets().some(t => t.url().includes('paste.html')));
+        await tab.close();
+    });
+
+    test('a model that fails to load reports an error, and the next use recovers', async () => {
+        // Inference runs in ORT's proxy worker, so a load failure has to cross
+        // worker, offscreen document and service worker; losing it on the way
+        // would leave the page waiting forever.
+        const model = join(extDir, 'model', 'nekudot.onnx');
+        const page = await browser.newPage();
+        /** Run the paste page once; resolves when it finishes, rejects if it hangs. */
+        const run = async () => {
+            await page.evaluate((text) => {
+                document.getElementById('input').value = text;
+                document.getElementById('run').click();
+            }, 'שלום לכולם');
+            await page.waitForFunction(() => !document.getElementById('run').disabled, {timeout: 30000});
+            return page.evaluate(() => ({
+                status: document.getElementById('status').textContent,
+                output: document.getElementById('output').value,
+            }));
+        };
+        try {
+            await page.goto(sw.url().replace('background.js', 'paste.html'));
+            await sw.evaluate(() => globalThis.__nekudotCloseOffscreen());
+            await rename(model, `${model}.away`);
+            try {
+                const failed = await run();
+                assert.match(failed.status, /^Failed: /, 'the failure must be shown');
+                assert.equal(failed.output, '');
+            } finally {
+                await rename(`${model}.away`, model);
+            }
+            const recovered = await run();
+            assert.equal(recovered.status, '');
+            assert.match(recovered.output, /[\u05B0-\u05BC]/, 'the failed load must not be remembered');
+        } finally {
+            await page.close();
+        }
+    });
+
+    test('the paste page stays responsive while a long text is processed', async () => {
+        // Regression: extension pages share one main thread, so inference on the
+        // offscreen document's own thread froze the paste page for the whole run.
+        // A 50 ms heartbeat on the page measures the longest stall.
+        await sw.evaluate(() => globalThis.__nekudotEnsureModel()); // model load is not what we time
+        const page = await browser.newPage();
+        try {
+            await page.goto(sw.url().replace('background.js', 'paste.html'));
+            const {totalMs, stallMs, output} = await page.evaluate(async (text) => {
+                let last = performance.now(), stallMs = 0;
+                const beat = () => {
+                    const now = performance.now();
+                    stallMs = Math.max(stallMs, now - last);
+                    last = now;
+                };
+                const timer = setInterval(beat, 50);
+                document.getElementById('input').value = text;
+                const run = document.getElementById('run');
+                const t0 = performance.now();
+                run.click();
+                while (run.disabled && performance.now() - t0 < 60000)
+                    await new Promise(r => setTimeout(r, 50));
+                beat();
+                clearInterval(timer);
+                return {totalMs: performance.now() - t0, stallMs, output: document.getElementById('output').value};
+            }, 'הילד הלך לבית הספר בבוקר. '.repeat(1000));
+            console.log(`# paste page: ${Math.round(totalMs)}ms run, longest stall ${Math.round(stallMs)}ms`);
+            assert.match(output, /[\u05B0-\u05BC]/, 'the pasted text must be diacritized');
+            assert.ok(totalMs > 500, `test setup: run too short to judge (${totalMs}ms)`);
+            assert.ok(stallMs < totalMs / 3, `page froze for ${stallMs}ms of a ${totalMs}ms run`);
+        } finally {
+            await page.close();
+        }
     });
 });

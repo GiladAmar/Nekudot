@@ -48,6 +48,10 @@ Implemented as a chain of stacked PRs, one theme at a time.
   tfjs dequantizes float16 natively at load time.
 - [x] **Stream results** — apply per-segment results to the page as they
   arrive so large selections look "working", not frozen.
+- [x] **ONNX Runtime Web + int8 + offscreen threads** (eval/RUNTIME.md). The
+  same BiLSTM on ORT-wasm is 2.3x faster than tfjs-wasm, int8 doubles that
+  with no accuracy loss, and 4 threads in a cross-origin-isolated offscreen
+  document bring it to 13x on a 5k-char page. The session stays warm across uses.
 
 ## 3. New features
 

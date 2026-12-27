@@ -10,10 +10,8 @@
 import {readFile} from 'node:fs/promises';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import * as tf from '@tensorflow/tfjs-core';
-import '@tensorflow/tfjs-backend-wasm';
 import {JSDOM} from 'jsdom';
-import {loadModelFromDisk} from './model_loader.mjs';
+import {loadPredictor} from './model_loader.mjs';
 import {collectSegments} from '../content_lib.mjs';
 import {collectTextNodes} from '../content_runtime.mjs';
 import {diacritize, diacritize_batch, remove_niqqud, chunkSegments} from '../text_encoding.mjs';
@@ -21,8 +19,6 @@ import {diacritize, diacritize_batch, remove_niqqud, chunkSegments} from '../tex
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixture = process.argv[2] || 'ynet-home.html';
 
-if (!await tf.setBackend('wasm')) throw new Error('wasm backend unavailable');
-await tf.ready();
 
 const dom = new JSDOM(await readFile(join(repoRoot, 'tests', 'fixtures', fixture), 'utf8'));
 global.document = dom.window.document;
@@ -33,18 +29,18 @@ const segments = collectSegments(collectTextNodes(dom.window.document.body), nul
     .segments.map(s => s.text);
 console.log(`${fixture}: ${segments.length} segments`);
 
-const model = await loadModelFromDisk(join(repoRoot, 'model'));
+const model = await loadPredictor();
 
 const t0 = performance.now();
 const packed = [];
 for (const chunk of chunkSegments(segments.map(text => ({text}))))
-    packed.push(...await diacritize_batch(tf, model, chunk.map(s => s.text)));
+    packed.push(...await diacritize_batch(model, chunk.map(s => s.text)));
 const packedMs = performance.now() - t0;
 
 const t1 = performance.now();
 const separate = [];
 for (const s of segments)
-    separate.push(await diacritize(tf, model, s));
+    separate.push(await diacritize(model, s));
 const separateMs = performance.now() - t1;
 
 let sameChars = 0, totalChars = 0, differingSegments = 0;

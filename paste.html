@@ -51,11 +51,13 @@
         #status { font-size: 14px; opacity: .75; }
         .review { margin: 28px 0 0; font-size: 14px; opacity: .8; }
         .review a { color: var(--accent); }
+        .notice { padding: 10px 14px; border-left: 4px solid var(--accent); font-size: 14px; }
     </style>
 </head>
 <body>
 <h1>Add Nikud to Text (ניקוד)</h1>
 <p class="subtitle">Paste Hebrew text below — useful in apps that can't be edited in place, like Google Docs or Word Online.</p>
+<p id="notice" class="notice" hidden>Chrome does not let extensions change the page you were on (a PDF, a Chrome page or the Web Store). Copy the text from there and paste it here.</p>
 <textarea id="input" dir="rtl" placeholder="Paste Hebrew text here..." autofocus></textarea>
 <div class="row">
     <button id="run">Add Nikud (נַקֵּד)</button>

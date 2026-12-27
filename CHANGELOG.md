@@ -1,5 +1,57 @@
 # What's new in Nekudot
 
+## Version 2.1.0 (unreleased)
+
+### Faster
+
+- **Up to 13x faster.** A paragraph now takes about 75 ms instead of 0.5 s, and a
+  5,000-character page about 0.35 s instead of 4.4 s. The model moved from
+  TensorFlow.js to ONNX Runtime Web, runs multi-threaded in a hidden extension
+  page, and stays loaded between uses instead of reloading after 30 s idle.
+- **Smaller download** (7.9 MB instead of 10.4 MB), and about 3.5x less CPU per character.
+
+### Better nikud
+
+- **More accurate model** (Nakdimon v1 weights): 89.6% of words fully right on
+  the Nakdimon benchmark, up from 87.1%, and +7 points on words the model
+  has not seen before.
+- **Invisible characters inside words no longer change the vowels.** Soft
+  hyphens, direction marks and zero-width joiners on web pages are ignored by
+  the model and kept in the text.
+- **Words with a geresh (ג׳ירפה, צ׳יפס) now get nikud**, the same as with an apostrophe.
+- **Text copied from PDFs works better.** Letters stored with a built-in dot
+  (שׁ, בּ as one character), wide letters and the joined alef-lamed (ﭏ) used to be
+  skipped and spoil the rest of the word.
+- **Marks are written in Unicode's standard order** (vowel, then dagesh, then
+  the shin/sin dot), so dotted text you copy compares and searches like the
+  same text from anywhere else.
+
+### Real web pages
+
+- **Right nikud for text with links and formatting.** A word split by bold,
+  colour or a link (הקטן with a bold ה) was read as separate words, and a sentence with
+  a link in it as separate sentences. Both are now read whole.
+  With about one link per eight words, wrong words on the test sentences drop
+  from 9.6% to 8.7%, the same as for text without links; with bold letters, from
+  15.8% to 8.7%.
+- **Words with one mark are completed.** A short text with the odd mark (הֲלכה)
+  was skipped as already done. It now gets its missing marks, and marks the
+  author wrote are always kept.
+- **Text inside web components** is processed; it used to be reported as
+  "no Hebrew text". Large decorative first letters are read with their word.
+- **PDF tabs and Chrome's own pages**, where extensions cannot work, now open the
+  paste page. In a PDF, select text and right-click to send it there.
+- **Yiddish pages are recognized** and left alone instead of getting wrong
+  nikud. Select the text to add it anyway.
+
+### Reliability
+
+- The paste page stays responsive while a long text is being processed.
+- If the hidden model page stops responding, it is replaced automatically
+  instead of failing until the browser restarts.
+- First use from two tabs at once, and closing the model after a few idle
+  minutes while text is still being processed, no longer drop a request.
+
 ## Version 2.0.1 (2026-09-07)
 
 ### New

@@ -33,3 +33,14 @@ and to remove nikud again on request. It is also used briefly to detect whether
 the user has an active text selection so the extension knows whether to act on
 the selection or the whole page. All diacritization runs locally, on-device; no
 page content is collected or sent anywhere.
+
+offscreen
+---------
+Nekudot uses the offscreen permission to create one hidden extension page that
+runs its vowel-mark model. The model runs there rather than in the service
+worker because only a page can use multi-threaded WebAssembly, which makes
+adding nikud to a whole page several times faster, and because a page keeps
+the model loaded between uses instead of reloading it each time. The offscreen
+page loads only the extension's own files, never displays anything, has no
+access to any website, and is closed again after a few minutes without use.
+All processing stays local, on-device; nothing is collected or sent anywhere.

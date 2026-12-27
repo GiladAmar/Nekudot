@@ -3,6 +3,7 @@
 // Uses the shared port-protocol client from content_runtime with a custom
 // apply target, so there is exactly one implementation of the protocol.
 import {requestDiacritics} from './content_runtime.mjs';
+import {foreignLanguage} from './content_lib.mjs';
 
 const input = document.getElementById('input');
 const output = document.getElementById('output');
@@ -28,7 +29,8 @@ run.addEventListener('click', () => {
     });
     requestDiacritics([{id: 0, text}], pending, {
         onDone() {
-            status.textContent = '';
+            const foreign = foreignLanguage([text]);
+            status.textContent = foreign ? `This looks like ${foreign}, so the nikud is probably wrong.` : '';
             run.disabled = false;
             copy.disabled = !output.value;
         },
@@ -49,3 +51,11 @@ copy.addEventListener('click', async () => {
         status.textContent = 'Could not copy — select the text and copy manually';
     }
 });
+
+// Opened because the current page is out of reach, perhaps with its selected text.
+document.getElementById('notice').hidden = location.hash !== '#blocked';
+chrome.runtime.sendMessage({type: 'nekudot-paste-text'}).then(text => {
+    if (!text || input.value) return;
+    input.value = text;
+    run.click();
+}).catch(() => { /* nothing was handed over */ });
