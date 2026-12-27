@@ -786,7 +786,9 @@ describe('extension end-to-end in Chrome', {skip: missing}, () => {
         await tab.goto('chrome://version/');
         for (const [text, expected] of [['', ''], [SENTENCE, SENTENCE]]) {
             await tab.bringToFront();
-            const opened = browser.waitForTarget(t => t.url().includes('paste.html'), {timeout: 10000});
+            const opened = browser.waitForTarget(
+                // the tab itself has the same URL, and no page yet
+                t => t.type() === 'page' && t.url().includes('paste.html'), {timeout: 10000});
             await sw.evaluate(async (selected) => {
                 const [active] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
                 await globalThis.__nekudotInvoke(active, 'content.js', selected);
